@@ -1,0 +1,46 @@
+# macOS
+.DS_Store
+
+# Python caches
+__pycache__/
+*.py[cod]
+
+# Virtual environments
+.venv/
+.venv-localshift/
+venv/
+env/
+
+# Testing caches
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Build and packaging
+build/
+dist/
+*.egg-info/
+*.app/
+*.dmg
+*.pkg
+
+# Logs and temporary files
+*.log
+*.tmp
+
+# Backups
+*.bak
+*.backup
+*.layout-backup
+*.watermark-backup
+*.zip
+
+# Sensitive configuration
+.env
+.env.*
+*.pem
+*.key
+
+# IDE configuration
+.vscode/
+.idea/
