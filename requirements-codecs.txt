@@ -1,0 +1,4 @@
+# Optional HEIC/HEIF and AVIF plugins. Native Pillow AVIF is preferred.
+-r requirements.txt
+pillow-heif>=0.18,<1.9
+pillow-avif-plugin>=1.4,<2

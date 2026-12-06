@@ -1,0 +1,3 @@
+# Optional macOS packaging, not needed for running from source.
+-r requirements-macos.txt
+py2app>=0.28.8; sys_platform == 'darwin'
