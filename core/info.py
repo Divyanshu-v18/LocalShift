@@ -2,6 +2,7 @@
 from datetime import datetime, timezone
 import stat
 from pathlib import Path
+import warnings
 import pymupdf
 from PIL import Image, ExifTags
 from .converter import _input_path, _destination, _pixel_limit, _publish
@@ -61,18 +62,20 @@ def inspect_file(path, metadata=False, settings=None):
         elif fmt:
             if not capabilities()[fmt].can_read:
                 raise CodecUnavailableError(f'{fmt} decoder unavailable.')
-            with Image.open(source) as image:
-                validate_image_format(image, source, fmt)
-                _pixel_limit(*image.size, settings)
-                image.load()
-                lines += [f'Dimensions: {image.width} × {image.height}', f'Color mode: {image.mode}', f'Frames: {getattr(image,"n_frames",1)}']
-                if metadata:
-                    lines += [f'{key}: {_value(value)}' for key,value in image.info.items()]
-                    exif = image.getexif()
-                    lines += [f'EXIF {ExifTags.TAGS.get(key,key)}: {_value(value)}' for key,value in exif.items()]
-                    for tag in (34665, 34853):
-                        if tag in exif:
-                            lines += [f'{ExifTags.TAGS.get(tag,tag)} {key}: {_value(value)}' for key,value in exif.get_ifd(tag).items()]
+            with warnings.catch_warnings():
+                warnings.simplefilter("error", Image.DecompressionBombWarning)
+                with Image.open(source) as image:
+                    validate_image_format(image, source, fmt)
+                    _pixel_limit(*image.size, settings)
+                    image.load()
+                    lines += [f'Dimensions: {image.width} × {image.height}', f'Color mode: {image.mode}', f'Frames: {getattr(image,"n_frames",1)}']
+                    if metadata:
+                        lines += [f'{key}: {_value(value)}' for key,value in image.info.items()]
+                        exif = image.getexif()
+                        lines += [f'EXIF {ExifTags.TAGS.get(key,key)}: {_value(value)}' for key,value in exif.items()]
+                        for tag in (34665, 34853):
+                            if tag in exif:
+                                lines += [f'{ExifTags.TAGS.get(tag,tag)} {key}: {_value(value)}' for key,value in exif.get_ifd(tag).items()]
         elif metadata:
             lines.append('Embedded metadata is not supported for this file type.')
     except ConversionError:

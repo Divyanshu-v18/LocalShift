@@ -36,8 +36,36 @@ def split_groups(options,count):
 
 
 
+def _strip_pdf_actions(doc):
+    """Strip /JavaScript, /JS, /OpenAction, /AA, and /Launch actions before saving."""
+    cat = doc.pdf_catalog()
+    for key in ('OpenAction', 'AA', 'JavaScript', 'JS'):
+        if doc.xref_get_key(cat, key)[0] != 'null':
+            doc.xref_set_key(cat, key, 'null')
+    for page in doc:
+        if doc.xref_get_key(page.xref, 'AA')[0] != 'null':
+            doc.xref_set_key(page.xref, 'AA', 'null')
+    for xref in range(1, doc.xref_length()):
+        try:
+            keys = doc.xref_get_keys(xref)
+        except Exception:
+            continue
+        for key in ('OpenAction', 'AA', 'JavaScript', 'JS'):
+            if key in keys:
+                doc.xref_set_key(xref, key, 'null')
+        if 'A' in keys:
+            a_kind, a_val = doc.xref_get_key(xref, 'A')
+            if a_kind == 'dict' and ('/JavaScript' in a_val or '/Launch' in a_val):
+                doc.xref_set_key(xref, 'A', 'null')
+        if 'S' in keys and doc.xref_get_key(xref, 'S') in (('name', '/JavaScript'), ('name', '/Launch')):
+            for key in ('S', 'JS', 'JavaScript', 'F', 'Win', 'Mac', 'Unix'):
+                if key in keys:
+                    doc.xref_set_key(xref, key, 'null')
+
+
 def save_document(doc,source,settings,suffix,**kwargs):
     if not 1<=doc.page_count<=settings.max_pdf_pages: raise SafetyLimitError('Output exceeds the PDF page limit.')
+    _strip_pdf_actions(doc)
     def write(dest):
         doc.save(str(dest),garbage=4,deflate=True,**kwargs)
         with pdf.open(str(dest)) as check:

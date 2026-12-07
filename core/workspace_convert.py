@@ -1,4 +1,5 @@
 """Swift-style workspace image conversion (independent of radial conversion)."""
+import warnings
 from PIL import Image, ImageOps
 from .converter import (_input_path, _destination, _pixel_limit, _publish,
                         _write_image, _write_pdf, _write_svg)
@@ -16,15 +17,17 @@ def read_first_image(source, settings):
     if not capabilities()[fmt].can_read:
         raise CodecUnavailableError(f'{fmt} decoder unavailable.')
     try:
-        with Image.open(source) as image:
-            validate_image_format(image, source, fmt)
-            _pixel_limit(*image.size, settings)
-            image.seek(0)
-            image.load()
-            with ImageOps.exif_transpose(image) as oriented:
-                result = oriented.convert('RGBA' if 'A' in oriented.getbands() or 'transparency' in oriented.info else 'RGB')
-                result.info.clear()
-                return result
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", Image.DecompressionBombWarning)
+            with Image.open(source) as image:
+                validate_image_format(image, source, fmt)
+                _pixel_limit(*image.size, settings)
+                image.seek(0)
+                image.load()
+                with ImageOps.exif_transpose(image) as oriented:
+                    result = oriented.convert('RGBA' if 'A' in oriented.getbands() or 'transparency' in oriented.info else 'RGB')
+                    result.info.clear()
+                    return result
     except ConversionError:
         raise
     except PermissionError as exc:
