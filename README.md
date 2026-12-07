@@ -1,6 +1,6 @@
 # LocalShift Python — Stages 1–9
 
-Offline-oriented quick conversion and macOS menu-bar radial wheel. Python 3.11+; macOS 13+ is the packaging target. The original Swift project and all five Stage 2 core Python files are unchanged. The user verified the original Stages 1–5 drag-and-drop behavior on macOS (249 passed, 2 Linux-only skips in that Mac run). The integrated workspace, new guard and Stage 6–9 native UI have not been verified on macOS. The standalone demo remains independent of global drag detection.
+Offline-oriented quick conversion and macOS menu-bar radial wheel. Python 3.11+; macOS 14.0+ is the packaging target. The original Swift project and all five Stage 2 core Python files are unchanged. The user verified the original Stages 1–5 drag-and-drop behavior on macOS (249 passed, 2 Linux-only skips in that Mac run). The integrated workspace, new guard and Stage 6–9 native UI have not been verified on macOS. The standalone demo remains independent of global drag detection.
 
 ## Installation and source run (macOS)
 
@@ -77,7 +77,7 @@ A presentation-only guard checks Qt visibility, minimization and cursor geometry
 
 ### Codec dependency resolution
 
-The observed Mac environment installed pillow-heif 1.9.0, which required Pillow >=13.0.0, while LocalShift's existing tested runtime constrains Pillow >=11.3,<13. Installing dev requirements subsequently downgraded Pillow to 12.3.0, leaving pip check broken. `requirements-codecs.txt` now includes `-r requirements.txt` so the resolver sees the runtime constraint in the same transaction, and limits pillow-heif to >=0.18,<1.9. This preserves the original Pillow range and lets pip select a mutually compatible older codec. Python 3.14.2/arm64 with Pillow 12.3.0 and pillow-heif 1.8.1 passed pip check on the user’s Mac. Optional AVIF plugin remains unchanged. `requirements-macos.txt` and py2app module collection now include Vision. Packaging has not been run.
+`requirements.txt` is pinned to `Pillow==13.0.0`, and `requirements-codecs.txt` is pinned to `pillow-heif==1.9.0` (including `-r requirements.txt` so pip resolves them in the same transaction). Automated tests have not yet been run on these pinned versions. Optional AVIF plugin remains unchanged. `requirements-macos.txt` and py2app module collection now include Vision. Packaging has not been run.
 
 ## Offline scope and packaging
 
@@ -87,9 +87,7 @@ Production source has no network-client imports; `tests/test_offline_imports.py`
 
 ## Test evidence
 
-See `STAGE45_TEST_RESULTS.txt` for the actual Linux results and blockers. Stage 3 Qt widget tests and Stage 4 Qt mocked-controller tests were skipped at collection because PySide6 could not be installed. HEIC/HEIF conversions were skipped because pillow-heif could not be installed. The user later verified the earlier radial build on macOS. The packaging build remains unverified. The original Swift archive and the five original radial core source files are unchanged. `STAGE3_README.md`, `STAGE3_TEST_RESULTS.txt`, and `TEST_RESULTS.txt` retain earlier stage records.
-
-Latest integrated Linux results: see `STAGE789_TEST_RESULTS.txt` and `STAGE789_NOTES.md`.
+Stage 3 Qt widget tests and Stage 4 Qt mocked-controller tests require PySide6, and HEIC/HEIF conversions require `pillow-heif`. The user later verified the earlier radial build on macOS. The packaging build remains unverified. The original Swift archive and the five original radial core source files are unchanged.
 
 Camera JPEGs (including MPO, JPE and uppercase extensions) are recognized by actual decoded content. MPO uses only the primary image; output in the JPEG family contains one JPEG image with the source extension for same-format operations. Genuine mismatches identify both formats.
 
