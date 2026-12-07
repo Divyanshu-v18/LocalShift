@@ -8,10 +8,12 @@ from __future__ import annotations
 import base64
 import errno
 import logging
+import math
 import os
 import stat
 import shutil
 import tempfile
+import warnings
 from io import BytesIO
 from pathlib import Path
 from typing import Callable
@@ -28,11 +30,23 @@ from .settings import Settings
 log = logging.getLogger(__name__)
 
 
+_SYSTEM_SYMLINK_PARENTS = frozenset({"/tmp", "/var", "/etc"})
+
+
+def _reject_symlink_ancestors(target: Path, error_cls: type[ConversionError], message: str) -> None:
+    for parent in target.parents:
+        if parent == Path("/") or str(parent) in _SYSTEM_SYMLINK_PARENTS:
+            continue
+        if parent.is_symlink():
+            raise error_cls(message)
+
+
 def _input_path(path: str | Path, settings: Settings) -> Path:
     """Reject links, directories, special files and excessive input size."""
     if isinstance(path, str) and "://" in path:
         raise InvalidInputError("Use a local filesystem path, not a URL.")
     source = Path(path).expanduser().absolute()
+    _reject_symlink_ancestors(source, InvalidInputError, "Choose a regular file without symbolic link parent folders.")
     try:
         info = source.lstat()
     except FileNotFoundError as exc:
@@ -56,6 +70,7 @@ def _destination(source: Path, out_dir: str | Path | None, settings: Settings) -
     if isinstance(selected, str) and "://" in selected:
         raise OutputError("Choose a local output directory, not a URL.")
     folder = Path(selected).expanduser().absolute() if selected is not None else source.parent
+    _reject_symlink_ancestors(folder, OutputError, "Output directory must not contain symbolic link parent folders.")
     try:
         if not stat.S_ISDIR(folder.lstat().st_mode):
             raise OutputError("Output must be an existing directory, not a symbolic link.")
@@ -74,21 +89,23 @@ def _read_image(source: Path, source_format: str, settings: Settings) -> Image.I
     """Decode once, validate content and apply EXIF orientation."""
     try:
         # Avoid changing Pillow's global decompression settings in worker threads.
-        with Image.open(source) as image:
-            validate_image_format(image, source, source_format)
-            _pixel_limit(*image.size, settings)
-            if image.format != "MPO" and getattr(image, "n_frames", 1) != 1:
-                raise UnsupportedFormatError("Animated or multi-frame inputs are not supported in quick conversion.")
-            if image.format == "MPO":
-                image.seek(0)
-            image.load()
-            oriented = ImageOps.exif_transpose(image)
-            # Normalize modes while retaining transparency; don't copy private metadata.
-            alpha = "A" in oriented.getbands() or "transparency" in oriented.info
-            result = oriented.convert("RGBA" if alpha else "RGB")
-            result.info.clear()
-            oriented.close()
-            return result
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", Image.DecompressionBombWarning)
+            with Image.open(source) as image:
+                validate_image_format(image, source, source_format)
+                _pixel_limit(*image.size, settings)
+                if image.format != "MPO" and getattr(image, "n_frames", 1) != 1:
+                    raise UnsupportedFormatError("Animated or multi-frame inputs are not supported in quick conversion.")
+                if image.format == "MPO":
+                    image.seek(0)
+                image.load()
+                oriented = ImageOps.exif_transpose(image)
+                # Normalize modes while retaining transparency; don't copy private metadata.
+                alpha = "A" in oriented.getbands() or "transparency" in oriented.info
+                result = oriented.convert("RGBA" if alpha else "RGB")
+                result.info.clear()
+                oriented.close()
+                return result
     except (Image.DecompressionBombError, Image.DecompressionBombWarning) as exc:
         raise SafetyLimitError("Image exceeds Pillow's decompression safety limit.") from exc
     except PermissionError as exc:
@@ -227,6 +244,85 @@ def _rollback(paths: list[tuple[Path, tuple[int, int]]]) -> None:
             log.warning("Could not roll back output %s", path.name, exc_info=True)
 
 
+_INVALID_PDF_DIM_MSG = (
+    "This PDF contains invalid or excessively large page dimensions "
+    "and cannot be safely converted into an image."
+)
+
+
+def _parse_pdf_box(doc, raw_kind: str, raw_val: str) -> tuple[float, float, float, float]:
+    text = raw_val
+    if raw_kind == "xref":
+        try:
+            obj_xref = int(raw_val.split()[0])
+            text = doc.xref_object(obj_xref, compressed=False)
+        except (ValueError, IndexError, RuntimeError) as exc:
+            raise CorruptFileError(_INVALID_PDF_DIM_MSG) from exc
+    elif raw_kind != "array":
+        raise CorruptFileError(_INVALID_PDF_DIM_MSG)
+    stripped = text.strip()
+    if stripped.startswith("[") and stripped.endswith("]"):
+        stripped = stripped[1:-1]
+    parts = stripped.split()
+    if len(parts) != 4:
+        raise CorruptFileError(_INVALID_PDF_DIM_MSG)
+    try:
+        coords = tuple(float(tok) for tok in parts)
+    except ValueError as exc:
+        raise CorruptFileError(_INVALID_PDF_DIM_MSG) from exc
+    if not all(math.isfinite(v) for v in coords):
+        raise CorruptFileError(_INVALID_PDF_DIM_MSG)
+    if abs(coords[2] - coords[0]) <= 0 or abs(coords[3] - coords[1]) <= 0:
+        raise CorruptFileError(_INVALID_PDF_DIM_MSG)
+    return coords
+
+
+def _validate_pdf_box(doc, page_xref: int, key: str, *, required: bool) -> None:
+    xref = page_xref
+    seen: set[int] = set()
+    while xref and xref not in seen:
+        seen.add(xref)
+        kind, val = doc.xref_get_key(xref, key)
+        if kind not in ("null", "none"):
+            _parse_pdf_box(doc, kind, val)
+            return
+        p_kind, p_val = doc.xref_get_key(xref, "Parent")
+        if p_kind != "xref":
+            break
+        try:
+            xref = int(p_val.split()[0])
+        except (ValueError, IndexError):
+            break
+    if required:
+        raise CorruptFileError(_INVALID_PDF_DIM_MSG)
+
+
+def _preflight_pdf_page(page, matrix, settings: Settings) -> int:
+    rect = page.rect
+    if rect.is_empty or rect.is_infinite:
+        raise CorruptFileError(_INVALID_PDF_DIM_MSG)
+    width_pt = float(rect.width)
+    height_pt = float(rect.height)
+    if not (math.isfinite(width_pt) and math.isfinite(height_pt) and width_pt > 0 and height_pt > 0):
+        raise CorruptFileError(_INVALID_PDF_DIM_MSG)
+    scaled_w = width_pt * abs(float(matrix.a)) + height_pt * abs(float(matrix.c))
+    scaled_h = width_pt * abs(float(matrix.b)) + height_pt * abs(float(matrix.d))
+    if not (math.isfinite(scaled_w) and math.isfinite(scaled_h) and scaled_w > 0 and scaled_h > 0):
+        raise CorruptFileError(_INVALID_PDF_DIM_MSG)
+    # Guard before .irect (32-bit int) and get_pixmap() raster allocation.
+    if max(scaled_w, scaled_h) > 1_000_000 or scaled_w * scaled_h > settings.max_image_pixels:
+        raise SafetyLimitError(_INVALID_PDF_DIM_MSG)
+    bounds = (rect * matrix).irect
+    if bounds.width <= 0 or bounds.height <= 0:
+        raise CorruptFileError(_INVALID_PDF_DIM_MSG)
+    page_pixels = bounds.width * bounds.height
+    est_raster_bytes = page_pixels * 3
+    max_raster_bytes = settings.max_image_pixels * 3
+    if page_pixels > settings.max_image_pixels or est_raster_bytes > max_raster_bytes:
+        raise SafetyLimitError(_INVALID_PDF_DIM_MSG)
+    return page_pixels
+
+
 def _pdf_to_images(source: Path, target: str, folder: Path, settings: Settings) -> list[Path]:
     import pymupdf
     outputs: list[tuple[Path, tuple[int, int]]] = []
@@ -242,11 +338,11 @@ def _pdf_to_images(source: Path, target: str, folder: Path, settings: Settings) 
             matrix = pymupdf.Matrix(settings.pdf_dpi / 72, settings.pdf_dpi / 72)
             total = 0
             for page in doc:
-                bounds = (page.rect * matrix).irect
-                _pixel_limit(bounds.width, bounds.height, settings)
-                total += bounds.width * bounds.height
+                _validate_pdf_box(doc, page.xref, "MediaBox", required=True)
+                _validate_pdf_box(doc, page.xref, "CropBox", required=False)
+                total += _preflight_pdf_page(page, matrix, settings)
                 if total > settings.max_total_pdf_pixels:
-                    raise SafetyLimitError("PDF exceeds the total rasterization pixel limit.")
+                    raise SafetyLimitError(_INVALID_PDF_DIM_MSG)
             for index, page in enumerate(doc, 1):
                 pixmap = page.get_pixmap(matrix=matrix, colorspace=pymupdf.csRGB, alpha=False)
                 _pixel_limit(pixmap.width, pixmap.height, settings)
