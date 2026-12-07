@@ -17,6 +17,10 @@ class WorkspaceWindow(QWidget):
         self.setObjectName('workspace'); self.setWindowTitle('LocalShift'); self.resize(WIDTH,HEIGHT); self.setMinimumSize(MIN_WIDTH,MIN_HEIGHT)
         self.setStyleSheet(STYLE); self.pages={}; self.current=None
         ini=Path(controller.preference_path or settings_path()).with_name('workspace-window.ini')
+        ini.parent.mkdir(parents=True,exist_ok=True,mode=0o700)
+        try: ini.parent.chmod(0o700)
+        except OSError: pass
+        self._ini_path=ini
         self.geometry_settings=QSettings(str(ini),QSettings.Format.IniFormat)
         saved=self.geometry_settings.value('geometry')
         if saved is not None:
@@ -65,6 +69,10 @@ class WorkspaceWindow(QWidget):
     def persist_geometry(self):
         self.geometry_settings.setValue('geometry', self.saveGeometry())
         self.geometry_settings.sync()
+        try:
+            self._ini_path.parent.chmod(0o700)
+            if self._ini_path.exists(): self._ini_path.chmod(0o600)
+        except OSError: pass
 
     def shutdown(self):
         self.persist_geometry(); self.pool.waitForDone(); self.hide()
