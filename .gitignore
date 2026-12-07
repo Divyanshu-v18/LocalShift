@@ -44,3 +44,22 @@ dist/
 # IDE configuration
 .vscode/
 .idea/
+xcuserdata/
+*.xcworkspace/
+
+# Signing and provisioning
+*.p12
+*.p8
+*.mobileprovision
+*.provisionprofile
+
+# Editor and packaging leftovers
+*.orig
+*.swp
+*.egg
+
+# Local audit output
+AUDIT_REPORT.md
+
+
+/report/
