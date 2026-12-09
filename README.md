@@ -10,10 +10,7 @@ From the project root containing `localshift_py/`:
 python3 --version
 python3 -m venv .venv-localshift
 source .venv-localshift/bin/activate
-python -m pip install -r localshift_py/requirements-macos.txt
 python -m pip install -r localshift_py/requirements-dev.txt
-# Optional HEIC/HEIF support and AVIF fallback; native Pillow AVIF is preferred.
-python -m pip install -r localshift_py/requirements-codecs.txt
 python -m localshift_py.core.formats
 python -m pytest -q -rs localshift_py/tests
 python -m localshift_py.ui.demo
@@ -22,7 +19,7 @@ python -m localshift_py.main
 python -m localshift_py.main --diagnose
 ```
 
-`requirements.txt` is the portable core, `requirements-ui.txt` includes core + Qt, `requirements-macos.txt` includes Qt + Cocoa/Quartz/UserNotifications/Vision, `requirements-dev.txt` adds pytest to the core, `requirements-codecs.txt` adds optional plugins, and `requirements-packaging.txt` adds py2app. Installation of dependencies can require the internet; the application has no networking functionality. Do not run the Swift app and Python app simultaneously during initial drag testing.
+`requirements.txt` is the portable core (includes Qt Essentials, HEIC/AVIF codecs, and macOS native frameworks), `requirements-dev.txt` adds pytest to the core, and `requirements-packaging.txt` adds py2app for macOS .app packaging. Installation of dependencies can require the internet; the application has no networking functionality. Do not run the Swift app and Python app simultaneously during initial drag testing.
 
 ## Native lifecycle and settings
 
@@ -77,7 +74,7 @@ A presentation-only guard checks Qt visibility, minimization and cursor geometry
 
 ### Codec dependency resolution
 
-`requirements.txt` is pinned to `Pillow==13.0.0`, and `requirements-codecs.txt` is pinned to `pillow-heif==1.9.0` (including `-r requirements.txt` so pip resolves them in the same transaction). Automated tests have not yet been run on these pinned versions. Optional AVIF plugin remains unchanged. `requirements-macos.txt` and py2app module collection now include Vision. Packaging has not been run.
+`requirements.txt` is pinned to `Pillow==13.0.0` (including native HEIC/AVIF codecs via `pillow-heif==1.9.0` and `pillow-avif-plugin>=1.4,<2`). Automated tests have not yet been run on these pinned versions. Optional AVIF plugin remains unchanged. Packaging has not been run.
 
 ## Offline scope and packaging
 

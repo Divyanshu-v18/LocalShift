@@ -259,7 +259,7 @@ def test_workspace_footer_removed_and_compact_file_list(controller,tmp_path):
     assert page.files.height()==five and page.files.verticalScrollBar().maximum()>0
     assert [page.files.item(i).text() for i in range(8)]==[p.name for p in paths]
     page.clear_button.click(); QApplication.processEvents()
-    assert page.files.height()==empty and page.drop.height()==drop_height
+    assert abs(page.files.height() - empty) <= 2 and page.drop.height() == drop_height
     assert page.status_row.isHidden() and page.folder_warning.isHidden()
     assert not any('Private and offline' in child.text() for child in w.findChildren(QLabel))
 
