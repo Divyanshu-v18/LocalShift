@@ -1,91 +1,273 @@
-# LocalShift Python — Stages 1–9
+<div align="center">
 
-Offline-oriented quick conversion and macOS menu-bar radial wheel. Python 3.11+; macOS 14.0+ is the packaging target. The original Swift project and all five Stage 2 core Python files are unchanged. The user verified the original Stages 1–5 drag-and-drop behavior on macOS (249 passed, 2 Linux-only skips in that Mac run). The integrated workspace, new guard and Stage 6–9 native UI have not been verified on macOS. The standalone demo remains independent of global drag detection.
+# 🔄 LocalShift
 
-## Installation and source run (macOS)
+**Drag a file. Pick a format. Done — entirely offline.**
 
-From the project root containing `localshift_py/`:
+A macOS menu-bar app that converts, compresses, edits and protects images and PDFs on your own Mac. Nothing is uploaded, ever.
+
+![Platform](https://img.shields.io/badge/platform-macOS%2014%2B-lightgrey?logo=apple)
+![Python](https://img.shields.io/badge/python-3.11%2B-blue?logo=python&logoColor=white)
+![UI](https://img.shields.io/badge/UI-PySide6%20(Qt)-41cd52?logo=qt&logoColor=white)
+![Offline](https://img.shields.io/badge/network-none-success)
+![Version](https://img.shields.io/badge/version-0.5.0-orange)
+![License](https://img.shields.io/badge/license-AGPL--3.0-blue)
+
+[Features](#-features) · [Quick start](#-quick-start) · [How to use](#-how-to-use) · [Settings](#%EF%B8%8F-settings) · [Troubleshooting](#-troubleshooting) · [Development](#-development)
+
+</div>
+
+<!-- Add a screenshot or GIF of the radial wheel here, e.g.:
+<p align="center"><img src="docs/wheel.gif" width="640" alt="LocalShift radial wheel"></p>
+-->
+
+---
+
+## ✨ Features
+
+| | |
+|---|---|
+| 🎯 **Radial drag wheel** | Hold <kbd>Shift</kbd> while dragging a file and a wheel of target formats appears at your cursor. Drop onto a format to convert. |
+| 🧰 **Full workspace** | Six tools in one window: convert, PDF, compress, organize, protect and inspect. |
+| 🔒 **100% offline** | The app contains no networking code. Your files never leave your Mac. |
+| 🖼️ **Many formats** | JPG, PNG, WEBP, HEIC/HEIF, AVIF, TIFF, BMP, GIF, PDF (and SVG as output). |
+| 📄 **PDF tools** | Merge, split, extract, reorder, rotate, watermark, password-protect, redact. |
+| 🔎 **Offline OCR** | Read text from images and PDFs using Apple Vision, saved as `.txt`. |
+| 🛡️ **Safe by design** | Atomic file writes, size/pixel limits, no overwriting your originals. |
+
+---
+
+## 📋 Requirements
+
+- **macOS 14.0 or later** (Windows is not supported yet — only a stub exists)
+- **Python 3.11+**
+- An internet connection *only* to install dependencies (the app itself never uses the network)
+
+---
+
+## 🚀 Quick start
+
+> **Important:** the code is a Python package named `localshift_py`, so the cloned folder **must** be called `localshift_py`.
 
 ```sh
-python3 --version
+# 1. Get the code
+mkdir LocalShift && cd LocalShift
+git clone https://github.com/Divyanshu-v18/LocalShift.git localshift_py
+
+# 2. Create and activate a virtual environment
 python3 -m venv .venv-localshift
 source .venv-localshift/bin/activate
-python -m pip install -r localshift_py/requirements-dev.txt
-python -m localshift_py.core.formats
-python -m pytest -q -rs localshift_py/tests
-python -m localshift_py.ui.demo
+
+# 3. Install dependencies
+python -m pip install -r localshift_py/requirements.txt
+
+# 4. Launch (run from the LocalShift folder, one level above localshift_py)
 python -m localshift_py.main
-# Run instead of the normal app to trace native mouse events:
-python -m localshift_py.main --diagnose
 ```
 
-`requirements.txt` is the portable core (includes Qt Essentials, HEIC/AVIF codecs, and macOS native frameworks), `requirements-dev.txt` adds pytest to the core, and `requirements-packaging.txt` adds py2app for macOS .app packaging. Installation of dependencies can require the internet; the application has no networking functionality. Do not run the Swift app and Python app simultaneously during initial drag testing.
+LocalShift appears as an icon in your **menu bar** (it has no Dock icon). Click it to get started.
 
-## Native lifecycle and settings
+> **Tip:** to try the wheel without any global drag detection, run `python -m localshift_py.ui.demo`.
 
-Menu-bar actions: Open LocalShift, Enable drag wheel, Settings, Quit. Configure the output folder under Settings → Save location. Open the log directly in Finder at `~/Library/Logs/LocalShift/localshift.log`. The disabled first item shows the last status or error; a completion or invalid-input notification is attempted when enabled. By default hold Shift while dragging a file to show the wheel. Settings → Drag wheel also offers Hold Option and Always show. Pressing the selected modifier after the drag begins can still show the wheel; releasing it after presentation does not cancel the drop. An unrequested drag stays unarmed; only the waiting gate polls modifier state, and mouse-up clears the wait. The existing workspace guard must also allow presentation. `WHEEL_TRIGGER required=shift held=false result=ignore` records the initial decision; a later `held=true result=show` means the modifier gate allows presentation (the workspace guard is checked next). Native drag observations are candidates only, and actual local Qt URL drops are required. The wheel is fixed at the cursor's initial position (clamped to that screen) and dismisses on drag leave or mouse release (250 ms grace to allow Qt drop delivery). Only one job is processed at once. Each physical press and drag session is tracked separately, preventing reuse after cancellation or completion. Worker completion includes its own session ID. Multiple files convert independently, and only common available targets appear.
+---
 
-Preferences: `~/Library/Application Support/LocalShift/settings.json`. Defaults: output beside input, quality 90, wheel enabled, Shift trigger, reveal disabled, notifications enabled, follow macOS Reduce Motion, polling fallback disabled. JSON settings writes are atomic. Malformed JSON falls back to defaults and logs a warning; settings changes use the native tray and Qt dialog. Choose “Beside the original file” or “Always save to this folder” in Settings; the tray uses the same validated preference. If the saved folder disappears, the app warns and falls back to the source directory. Window geometry is stored in workspace-window.ini. The polling fallback is selectable in Settings; even with it off, a lightweight heartbeat reconciles mouse-up and late pasteboard population after an observed drag event. Accessibility preferences are read at each wheel presentation, not live while it is visible.
+## 📖 How to use
 
-## Permissions and diagnostics
+### Option A — The drag wheel (fastest)
 
-No permissions are proactively requested for input monitoring or accessibility. In System Settings → Privacy & Security → Input Monitoring, grant access to the actual launching binary/app if necessary and relaunch it. `--diagnose` logs the result of the Quartz listen-event preflight and Accessibility trust check; these are hints, not proof that global mouse monitoring is blocked or working. Accessibility (Privacy & Security → Accessibility) should only be granted if needed after diagnostics; no simulated input is used. Protected folders can require Files and Folders access, and native notifications may require permission under System Settings → Notifications. No Screen Recording or Full Disk Access is requested. Source-run notification delivery may not be supported because Python does not necessarily have a proper application bundle identity; packaged notification delivery remains untested too.
+1. Start dragging an image or PDF from Finder.
+2. **Hold <kbd>Shift</kbd>** — the radial wheel appears at your cursor.
+3. Drop the file onto the format you want (e.g. `WEBP`, `PNG`, `PDF`).
+4. The converted file is saved next to the original (or in your chosen folder).
 
-The terminal and `~/Library/Logs/LocalShift/localshift.log` record state transitions, monitor registration, pasteboard change counts and URL counts, Qt entry/hover/drop/leave, conversion results and errors. Diagnostic mode also logs the observed mouse event types, timestamps, coordinates and polling state. No general clipboard contents or file bodies/passwords are intentionally logged; file names, paths and exception details can be present, so treat the logs as private. A log over 2 MB is rotated on next startup; diagnostic sessions can grow the log until restart. If the log cannot be created, terminal logging continues. The source runner on non-Darwin exits with code 2 before loading PyObjC or Qt.
+Dragging several files at once works too — only formats available for *all* of them are shown.
 
-A registered global monitor does not prove it sees Finder's drag tracking events. The named drag pasteboard may be inaccessible, stale or fail to expose file URLs early; polling does not bypass that restriction. The adapter never synthesizes events, reads the general clipboard or converts based on mouse release. If both observation methods fail, a different supported native integration would be needed. The user verified Finder drop delivery and nonactivating wheel behavior in the earlier build. All-Spaces/full-screen behavior and native NSVisualEffectView composition still require verification. Blur is a separate mouse-transparent native child panel ordered behind the Qt artwork; it is disabled for Reduce Transparency or Increase Contrast. If native configuration fails the code logs the failure and retains the Qt flags/painted fallback. Focus and drag behavior were verified by the user on the earlier build; stacking across Spaces, blur appearance and the integrated workspace build remain unverified.
+### Option B — The workspace
 
-## Core API and conversion limits
+1. Click the menu-bar icon → **Open LocalShift**.
+2. Choose a tool card, then drop in or pick your files.
+3. Set the options, choose a save location, and run it.
+
+| Tool | What it does |
+|---|---|
+| **Convert images** | Change photos to JPG, PNG, WEBP, HEIC, AVIF, TIFF, BMP or GIF. |
+| **Convert PDF** | Turn images into PDFs (combined or separate), or save PDF pages as PNG/JPG. |
+| **Reduce file size** | Compress images/PDFs, optionally to a target maximum size in KB. |
+| **Edit images** | Resize, crop, rotate and flip while keeping the original format, with a before/after preview. |
+| **Organize PDF** | Merge, split, extract/reorder pages, rotate pages, add a text watermark. |
+| **Protect files** | AES-256 password protection, unlock, redact areas, remove metadata. |
+| **File information** | View details and hidden metadata, export TXT/PDF reports, read text with OCR. |
+
+Successfully processed files leave the queue; failed ones stay so you can retry. Closing the window leaves the menu-bar app running.
+
+### Menu-bar menu
+
+| Item | Purpose |
+|---|---|
+| *(status line)* | Shows the last result or error |
+| **Open LocalShift** | Opens the workspace window |
+| **Enable drag wheel** | Turn the wheel on or off |
+| **Settings** | Output folder, quality, wheel trigger, notifications |
+| **Quit** | Exit the app (<kbd>⌘</kbd><kbd>Q</kbd> in the workspace) |
+
+---
+
+## ⚙️ Settings
+
+Open **Settings** from the menu-bar icon.
+
+| Setting | Default | Notes |
+|---|---|---|
+| Save location | Beside the original file | Or always save to a folder you choose. If that folder disappears, LocalShift falls back to the source folder. |
+| Image quality | 90 | For lossy formats (1–100) |
+| Drag wheel | On | Can be turned off |
+| Wheel trigger | <kbd>Shift</kbd> | Also: <kbd>Option</kbd> or *Always show* |
+| Reveal in Finder | Off | Show the result after converting |
+| Notifications | On | Completion and error alerts |
+| Reduce Motion | Follows macOS | Respects your accessibility setting |
+| Polling fallback | Off | Enable only if the wheel doesn't appear (see Troubleshooting) |
+
+Settings are stored in `~/Library/Application Support/LocalShift/settings.json`.
+
+---
+
+## 🔐 Permissions
+
+LocalShift asks for **nothing automatically**. If the drag wheel doesn't appear, you may need to grant:
+
+- **System Settings → Privacy & Security → Input Monitoring** — add the app or terminal you launch it from, then relaunch.
+- **Accessibility** — only if the diagnostics suggest it's needed.
+- **Files and Folders** — if you work in protected folders such as Documents or Desktop.
+- **Notifications** — if you want completion alerts.
+
+No Screen Recording or Full Disk Access is ever requested.
+
+---
+
+## 🛠️ Troubleshooting
+
+| Problem | Try this |
+|---|---|
+| The wheel never appears | Check the wheel is enabled, confirm the trigger key in Settings, grant **Input Monitoring**, relaunch, then try enabling the **polling fallback**. |
+| Need to see what's happening | Run `python -m localshift_py.main --diagnose` to log raw mouse events and permission checks. |
+| "File is really a …" error | The file's extension doesn't match its real contents. Rename it correctly. |
+| HEIC/HEIF/AVIF won't convert | Run `python -m localshift_py.core.formats` to see which codecs are working on your machine. |
+| Output folder error | The output folder must already exist. |
+| PDF is rejected | Locked/encrypted PDFs must be unlocked first (use **Protect files**). |
+| No notifications | Notifications may not be delivered when run from source; they depend on a proper app bundle. |
+
+**Log file:** `~/Library/Logs/LocalShift/localshift.log`  
+Logs can contain file names and paths, so review them before sharing.
+
+---
+
+## 📏 Limits and good-to-know
+
+- Animated or multi-frame images are rejected (workspace *Convert images* uses the first frame only).
+- Default limits: **200 MiB** per input, **50 megapixels** per image, **200 PDF pages**, PDF rendered at **144 DPI**.
+- PDF redaction and cleaning create a **new image-only PDF** — searchable text, forms, links and attachments are not kept.
+- Redaction and metadata-removal are best-effort tools. **Always check the saved output**, and treat the original as sensitive.
+- Watermark text supports Latin-1 characters only.
+- Your original files are never overwritten; outputs get unique names.
+
+---
+
+## 🧪 Development
+
+```sh
+# From the LocalShift folder (parent of localshift_py), venv active
+python -m pip install -r localshift_py/requirements-dev.txt
+python -m pytest -q -rs localshift_py/tests
+```
+
+### Use the conversion engine from Python
 
 ```python
 from pathlib import Path
 from localshift_py.core.converter import convert
-from localshift_py.core.formats import available_targets, capabilities
-from localshift_py.core.settings import Settings
+from localshift_py.core.formats import available_targets
 from localshift_py.core.errors import ConversionError
 
-source = Path.home() / 'Downloads' / 'photo.png'
-print(available_targets([source]))
-print(capabilities())
+source = Path.home() / "Downloads" / "photo.png"
+print(available_targets([source]))      # formats you can convert to
+
 try:
-    print(convert(source, 'WEBP'))  # list[Path], even for one output
+    outputs = convert(source, "WEBP")   # returns list[Path]
+    print(outputs)
 except ConversionError as error:
     print(error)
-settings = Settings(output_dir=Path.home() / 'Downloads')
-# convert(source, 'PDF', settings=settings)
 ```
 
-The core handles static images and PDF rasterization; animated/multiframe images are rejected, SVG is raster embedding output-only, PDF input targets PNG/JPG/JPEG. PDFs are rendered page by page, and image-to-PDF produces one PDF per input. Inputs normalize to 8-bit RGB/RGBA; metadata/ICC preservation is not guaranteed. PyMuPDF serves both PDF directions; img2pdf is not required. HEIC/HEIF depend on an operational optional plugin. AVIF prefers Pillow's built-in encoder. Default limits are 200 MiB input, 50 megapixels per image/page, 200 PDF pages and 200 megapixels across rendered pages; 144 DPI for PDF. Locked/encrypted PDFs are rejected. These limits describe the radial converter. The separate workspace also provides advanced image/PDF tools and offline OCR; see below.
+### Project layout
 
-The output folder must exist. Unique filenames are reserved with exclusive creation (O_CREAT | O_EXCL), then encoded data is copied into the owned descriptor. Hard links are not needed. Mounted cloud and network volumes can be used via ordinary filesystem paths; LocalShift never requests a cloud download or opens a network connection itself. The OS may synchronize or access a remote mounted volume. Final files can be visible during copying; ordinary failures remove partial outputs and temporary files, but abrupt process termination or filesystem removal can prevent cleanup. Multi-page failure rolls back the job's published outputs where possible; process-crash transactions are not guaranteed. Missing codecs, invalid files, folders, corrupt files, and permission/output failures are reported through status and logs, plus optional notifications.
+```
+localshift_py/
+├── main.py              # App entry point
+├── application.py       # Menu-bar controller
+├── core/                # Conversion, compression, edit, PDF, OCR, metadata (no UI)
+├── ui/                  # Radial wheel and workspace window (PySide6)
+├── platform/            # macOS integration (Windows = stub)
+├── tests/               # Automated tests
+├── setup.py             # py2app packaging config
+└── requirements*.txt
+```
 
-## Workspace (Stages 6–9)
+### Packaging a `.app` (experimental)
 
-Choose **Open LocalShift** from the menu bar. The dark seven-card workspace shares the existing preferences but uses a separate serialized background worker pool. All tools have a picker, local file drop zone, operation options, a current-batch status line and failure details. Successfully processed sources leave the queue; failed sources remain for retry. Clear empties the queue; input order is the order files were added. File-information view reports retain their actual content until the next run or operation change. Optional automatic Reveal in Finder remains controlled by Settings. Close the window to leave the menu-bar app running. Command-Q is the workspace quit shortcut; the existing Settings dialog uses its standard acceptance action.
+```sh
+python -m pip install -r localshift_py/requirements-packaging.txt
+./localshift_py/build.sh      # builds only; does not launch
+```
 
-- Convert images: all available Stage 6 encoders; first frame only for animated/multi-image input. Convert PDF: ordered combined or separate PDFs, PNG/JPG/JPEG page exports. OCR is available under File information only.
-- Reduce file size: Same-format image compression and decimal KB maximum (1–100000 KB; quality search for lossy formats, then dimensions may shrink down to a 16-pixel longest edge). JPEG/WebP/HEIC/HEIF/AVIF quality is applicable; PNG lossless optimization, TIFF Deflate, GIF palette optimization, and BMP exact palette when possible. Pillow does not encode BMP RLE. Multi-frame compression is rejected rather than silently losing frames. Transparency is checked before publication. Both image and PDF compression reject outputs that are not smaller than their sources. PDF compression still uses raster quality and DPI.
-- Edit images: longest-edge resize (0 = unchanged, maximum 6000, no upscaling), crop percentages from top left, decimal clockwise rotation with expanded bounds, horizontal/vertical flip. All four edit operations keep the original format and extension, reject animated/multi-frame input, and verify encoded format, dimensions and transparency. Before/after preview caches the bounded full-resolution decode, applies the same transformation and encoder as export, then scales both images together to at most 1200 pixels. Preview is in memory, on the workspace worker, and does not save files; large/expensive codecs may take longer. The preview uses the first file added; clear the queue to choose another first file.
-- Organize PDF: merge in queue order; split every page or groups such as `1,3;2,4`, optional remaining pages; extract and reorder unique numbers/ranges; individual rotations such as `1:90;2-3:180`; vector text watermark with Helvetica, Times or Courier, size 8–144 pt, color, 5–50% opacity, 10 placements, and 0/45-degree rotation. Preview uses the same watermark engine on a temporary in-memory page copy. Split/rotate use one PDF per workspace selection. Text fields substitute for Swift's graphical page selectors; Avenir Next and general Unicode watermark text are not available (Latin-1 only). Interactive document features and signatures may be lost or invalidated when rewriting PDFs.
-- Protect files: AES-256 password protection (8–32 printable ASCII), authorized one-attempt unlock requiring copying or owner permission, explicit image/PDF rectangular redaction, metadata removal. Image redaction and metadata removal keep the original format and extension. Redaction replaces pixels before fresh encoding. Metadata cleanup removes standard EXIF/GPS/XMP/text metadata, verifying exact decoded oriented pixels before publication. JPEG/PNG/WebP and supported AVIF/HEIF containers can strip metadata without recompression; other files use a verified lossless copy. Some JPEGs with nonidentity EXIF orientation, unfamiliar containers, or unsupported bit depths cannot meet the exact-pixel requirement; they fail without output rather than silently changing format or pixels. Native AVIF/HEIF orientation properties may be exposed as synthetic orientation-only EXIF by a decoder, even when the physical EXIF item was removed. This is not a guarantee of color-managed appearance, arbitrary hidden data or steganography. PDF redaction and cleaning create a new raster-only document, not an overlay on the original. Searchable text, forms, links, annotations, attachments and original metadata are not copied. Visible content outside the redaction remains visible and may be recognized by OCR. Verify every page and the saved output; the original remains sensitive. Animated/multi-frame input is rejected for all six edit/redaction/metadata-clean operations. Opaque JPEG/BMP rotations use white padding; GIF has binary alpha and uses a binary mask. Unsupported transparency is rejected instead of flattened.
-- File information: details, metadata and TXT/PDF reports, plus **Read text from files** (image or PDF). Apple Vision recognition accepts in-memory PNG data from the worker, not a URL. No external OCR service or downloads are implemented. OCR recognizes every page. The Convert PDF card no longer exposes a PDF-to-text operation. Output is TXT, not searchable PDF. Native Vision recognition passed the Mac test after passing an explicit NSDictionary to the request handler; manual offline OCR behavior and language accuracy remain to be verified; no Linux OCR substitute is provided.
+Packaging has not been fully validated yet — code signing, bundled plugins and notifications still need testing on macOS.
 
-A presentation-only guard checks Qt visibility, minimization and cursor geometry, then asks AppKit which window would receive a mouse-down at its native cursor point. It suppresses only on a positive workspace-window ID match. Missing/unknown/mismatched native results and exceptions allow the wheel. Every evaluated guard logs `WORKSPACE_GUARD cursor=... visible=... minimized=... topmost=... result=allow|suppress reason=...`. This does not change event detection. The AppKit API is a mouse hit-test, excluding transparent/ignoring-mouse windows. If a wheel was already presented outside the workspace before a drag moves toward it, the guard does not retrospectively cancel it; native drag interaction with the workspace needs manual verification. Workspace drag handlers log `WORKSPACE_DROP event=dragEnter|dragMove|dragLeave|drop urls=... file_urls=... result=... reason=... items=...`. Local copyable file URLs are accepted at the protocol level; remote/malformed URL payloads are rejected. `WORKSPACE_QUEUE file=... result=accepted|rejected reason=...` records the subsequent queue decision, including unsupported types, duplicate files and single-PDF limits. A successful queue entry is still pending worker validation. `dragLeave` acknowledges the event but adds no files. The persistent log is `~/Library/Logs/LocalShift/localshift.log` (filenames may appear; review before sharing). Workspace previews and jobs are serialized within their own pool; concurrent PDF processing with the independent radial pool has not been stress-tested. Do not assume full Mac UI verification from the Linux tests.
+---
 
-### Codec dependency resolution
+## ✅ Project status
 
-`requirements.txt` is pinned to `Pillow==13.0.0` (including native HEIC/AVIF codecs via `pillow-heif==1.9.0` and `pillow-avif-plugin>=1.4,<2`). Automated tests have not yet been run on these pinned versions. Optional AVIF plugin remains unchanged. Packaging has not been run.
+| Area | Status |
+|---|---|
+| Radial drag wheel and conversion | Verified on macOS (earlier build) |
+| Workspace window, guard and Stage 6–9 tools | Implemented; **macOS UI verification still in progress** |
+| Offline OCR (Apple Vision) | Works; language accuracy not fully verified |
+| `.app` packaging | Not yet validated |
+| Windows | Not implemented |
 
-## Offline scope and packaging
+<details>
+<summary><strong>Technical notes (for contributors)</strong></summary>
 
-Production source has no network-client imports; `tests/test_offline_imports.py` checks `socket`, `urllib`, `requests`, and `http.client`, including literal dynamic imports. Stage 2 tests also block Python sockets during selected conversions. This is not an OS network sandbox or proof about every transitive native dependency. Use genuinely local files; the current implementation cannot guarantee detection of cloud-backed files, network mounts, or all alias/symlink ancestors, and system services may fetch them independently. Network entitlements/sandboxing of the packaged app are not implemented or verified.
+- **Offline guarantee:** production code has no network-client imports; `tests/test_offline_imports.py` checks `socket`, `urllib`, `requests` and `http.client`. This is not an OS-level sandbox, and native dependencies are not network-audited.
+- **Safe output:** unique filenames are reserved with `O_CREAT | O_EXCL`; failed jobs remove partial outputs where possible. Mounted cloud/network volumes work as normal paths, but LocalShift cannot detect cloud-backed files.
+- **Drag detection:** uses native macOS mouse/pasteboard observation as a *candidate* signal; real drops are delivered through Qt. Only one radial job runs at a time. The wheel dismisses on drag-leave or mouse release (250 ms grace).
+- **Workspace guard:** the wheel is suppressed only when the cursor is positively over the LocalShift workspace window. Unknown results allow the wheel.
+- **Dependencies:** pinned in `requirements.txt` (`Pillow==13.0.0`, `pillow-heif==1.9.0`, PyMuPDF, PySide6-Essentials, pillow-avif-plugin, PyObjC frameworks). Tests have not yet been run against these exact pins.
+- **Diagnostic log lines:** `WHEEL_TRIGGER`, `WORKSPACE_GUARD`, `WORKSPACE_DROP`, `WORKSPACE_QUEUE` describe each decision the app makes.
+- **Settings internals:** JSON writes are atomic; malformed JSON falls back to defaults. Window geometry lives in `workspace-window.ini`.
 
-`setup.py`, `launcher.py`, and `build.sh` prepare py2app packaging with `LSUIElement=True`, a separate bundle identifier, and Python-only output directories (`localshift_py/build`, `localshift_py/dist`). Packaging has not been executed; framework/plugin bundling, codesigning, distribution, and native notifications require macOS validation. If you later choose to package, install the optional packaging requirements and run `localshift_py/build.sh`. It does not launch the app. Windows remains an unimplemented adapter stub.
+</details>
 
-## Test evidence
+---
 
-Stage 3 Qt widget tests and Stage 4 Qt mocked-controller tests require PySide6, and HEIC/HEIF conversions require `pillow-heif`. The user later verified the earlier radial build on macOS. The packaging build remains unverified. The original Swift archive and the five original radial core source files are unchanged.
+## 📜 License
 
-Camera JPEGs (including MPO, JPE and uppercase extensions) are recognized by actual decoded content. MPO uses only the primary image; output in the JPEG family contains one JPEG image with the source extension for same-format operations. Genuine mismatches identify both formats.
+LocalShift is free software released under the **[GNU Affero General Public License v3.0](LICENSE)** (AGPL-3.0).
 
-Workspace tool pages use a compact file queue (name, size, type; Clear only), operation selector, independently scrollable options, and fixed save-location/status/action bar. The default window is 1040×720, minimum 900×640. UI rendering and mounted-volume behavior require native verification.
+You may use, modify and redistribute it under the terms of that license. If you distribute a modified version, or let others interact with it over a network, you must make the corresponding source code available under the same license.
+
+LocalShift builds on these open-source projects, each under its own license:
+
+| Package | License |
+|---|---|
+| [PyMuPDF](https://github.com/pymupdf/PyMuPDF) | AGPL-3.0 (or commercial) |
+| [PySide6 / Qt](https://doc.qt.io/qtforpython-6/) | LGPL-3.0 |
+| [Pillow](https://github.com/python-pillow/Pillow) | HPND |
+| [pillow-heif](https://github.com/bigcat88/pillow_heif) | BSD-3-Clause |
+| [PyObjC](https://github.com/ronaldoussoren/pyobjc) | MIT |
+
+---
+
+<div align="center">
+
+Made for people who want file conversion without handing their files to the internet.
+
+</div>
