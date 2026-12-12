@@ -120,10 +120,20 @@ def test_mocked_tray_actions_and_toggle():
     callbacks={k:Mock() for k in ('toggle','folder','settings','log','quit')}
     adapter=Mock(); prefs=Preferences(wheel_enabled=False)
     adapter.add_tray(tray_actions(prefs,callbacks)); actions=adapter.add_tray.call_args.args[0]
+    assert [action.title for action in actions] == ['Enable drag wheel', 'Settings', 'Quit']
     assert actions[0].checked is False
     for action in actions: action.callback()
-    for callback in callbacks.values(): callback.assert_called_once_with()
+    for key in ('toggle', 'settings', 'quit'): callbacks[key].assert_called_once_with()
+    for key in ('folder', 'log'): callbacks[key].assert_not_called()
     assert tray_actions(prefs.updated(wheel_enabled=True),callbacks)[0].checked is True
+    callbacks['workspace'] = Mock()
+    actions = tray_actions(prefs, callbacks)
+    assert [action.title for action in actions] == ['Open LocalShift', 'Enable drag wheel', 'Settings', 'Quit']
+    assert actions[1].checked is False
+    actions[0].callback()
+    callbacks['workspace'].assert_called_once_with()
+    assert actions[2].callback is callbacks['settings']
+    assert actions[3].callback is callbacks['quit']
 
 
 @pytest.mark.parametrize('notifications,reveal',[(True,True),(True,False),(False,True),(False,False)])

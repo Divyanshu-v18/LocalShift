@@ -9,9 +9,7 @@ def tray_actions(prefs, callbacks):
     workspace = (TrayAction('Open LocalShift', callbacks['workspace']),) if 'workspace' in callbacks else ()
     return (*workspace,
         TrayAction('Enable drag wheel', callbacks['toggle'], prefs.wheel_enabled),
-        TrayAction('Output folder…', callbacks['folder']),
-        TrayAction('Settings…', callbacks['settings']),
-        TrayAction('Open log', callbacks['log']),
+        TrayAction('Settings', callbacks['settings']),
         TrayAction('Quit', callbacks['quit']),
     )
 
