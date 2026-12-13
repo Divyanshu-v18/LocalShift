@@ -45,6 +45,13 @@ A macOS menu-bar app that converts, compresses, edits and protects images and PD
 
 ---
 
+## 🗳️ Downloads
+[![Download LocalShift](https://img.shields.io/badge/Download_LocalShift-v0.5.0-blue?style=for-the-badge&logo=apple)](https://github.com/Divyanshu-v18/LocalShift/releases/download/v0.5.0/LocalShift-0.5.0-arm64.dmg)
+
+**macOS 14+ | Apple Silicon | 182 MB**
+
+---
+
 ## 🚀 Quick start
 
 > **Important:** the code is a Python package named `localshift_py`, so the cloned folder **must** be called `localshift_py`.
