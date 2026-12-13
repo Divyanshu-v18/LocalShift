@@ -1,11 +1,13 @@
 """Qt orchestration; platform-specific calls use the injected native adapter."""
 import logging
 from pathlib import Path
+import sys
 from PySide6.QtCore import QObject, QThreadPool, QTimer, Qt, Slot
 from PySide6.QtGui import QCursor
 from PySide6.QtWidgets import (QFileDialog, QDialog, QDialogButtonBox, QFormLayout,
                                QCheckBox, QComboBox, QSpinBox, QRadioButton, QButtonGroup,
-                               QLabel, QPushButton, QWidget, QHBoxLayout, QVBoxLayout, QMessageBox)
+                               QLabel, QPushButton, QWidget, QHBoxLayout, QVBoxLayout, QMessageBox,
+                               QTextBrowser)
 from .core.formats import capabilities
 from .core.errors import ConversionError
 from .drag_session import DragSession, State
@@ -418,6 +420,46 @@ class Application(QObject):
             motion = QComboBox(); motion.addItems(['Follow macOS','Reduce motion','Allow motion'])
             motion.setCurrentIndex((None, True, False).index(self.prefs.reduce_motion_override))
             layout.addRow('Animation', motion)
+            licences = QWidget(); licence_layout = QVBoxLayout(licences)
+            licence_layout.setContentsMargins(0, 0, 0, 0)
+            licence_note = QLabel('LocalShift 0.5.0 · GNU Affero General Public License v3.0.\n'
+                                  'Copyright ownership confirmation is pending; see COPYRIGHT.md.\n'
+                                  'Provided without warranty. You may redistribute under the AGPL; '
+                                  'the licence text and source are available in the source repository.\n'
+                                  '<a href="https://github.com/Divyanshu-v18/LocalShift">LocalShift source repository</a>')
+            licence_note.setWordWrap(True)
+            licence_note.setOpenExternalLinks(True)
+            licence_layout.addWidget(licence_note)
+            licence_buttons = QHBoxLayout()
+            view_agpl = QPushButton('View AGPL Licence…')
+            view_third_party = QPushButton('Third-party Licences…')
+            view_agpl.setAccessibleName('View GNU Affero General Public License')
+            view_third_party.setAccessibleName('View third-party licences')
+            licence_buttons.addWidget(view_agpl); licence_buttons.addWidget(view_third_party)
+            licence_layout.addLayout(licence_buttons)
+            layout.addRow('Licences', licences)
+
+            def show_licence(filename, title):
+                candidates = (
+                    Path(__file__).resolve().parent / 'legal' / filename,
+                    Path(__file__).resolve().parent.parent / 'legal' / filename,
+                    Path(sys.executable).resolve().parent.parent / 'Resources' / 'legal' / filename,
+                )
+                document = next((candidate for candidate in candidates if candidate.is_file()), candidates[0])
+                try:
+                    content = document.read_text(encoding='utf-8')
+                except OSError:
+                    content = 'Licence document is unavailable in this application build.'
+                viewer = QDialog(dialog); viewer.setWindowTitle(title); viewer.resize(720, 560)
+                viewer_layout = QVBoxLayout(viewer)
+                text = QTextBrowser(viewer); text.setPlainText(content)
+                text.setAccessibleName(title); viewer_layout.addWidget(text)
+                close = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+                close.rejected.connect(viewer.reject); close.accepted.connect(viewer.accept)
+                viewer_layout.addWidget(close); viewer.exec()
+
+            view_agpl.clicked.connect(lambda: show_licence('AGPL-3.0.txt', 'GNU AGPL v3.0'))
+            view_third_party.clicked.connect(lambda: show_licence('../THIRD_PARTY_NOTICES.md', 'Third-party licence notices'))
             buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
             def accept_settings():
                 folder = chosen[0] if custom.isChecked() else None
