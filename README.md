@@ -52,6 +52,31 @@ A macOS menu-bar app that converts, compresses, edits and protects images and PD
 
 ---
 
+### First Launch on macOS
+
+LocalShift is currently distributed without Apple notarization.
+When opening the app for the first time, macOS may display
+a security warning stating that Apple could not verify the application.
+
+If you downloaded LocalShift from the official GitHub Releases
+page and trust the application, follow these steps:
+
+1. Open `LocalShift.app`.
+2. If a security warning appears, click **Done**.
+3. Open **System Settings**.
+4. Navigate to **Privacy & Security**.
+5. Scroll down to the **Security** section.
+6. Click **Open Anyway** next to LocalShift.
+7. Confirm by clicking **Open Anyway** again.
+
+LocalShift should now launch normally. You may need to repeat
+these steps after installing a new version.
+
+For more information, see
+[Apple's official support guide](https://support.apple.com/en-in/102445).
+
+---
+
 ## 🚀 Quick start
 
 > **Important:** the code is a Python package named `localshift_py`, so the cloned folder **must** be called `localshift_py`.
