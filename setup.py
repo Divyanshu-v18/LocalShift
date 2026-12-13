@@ -41,6 +41,12 @@ if __name__ == "__main__":
         options={
             "py2app": {
                 "packages": packages,
+                "resources": [
+                    str(root / "localshift_py" / "LICENSE"),
+                    str(root / "localshift_py" / "COPYRIGHT.md"),
+                    str(root / "localshift_py" / "THIRD_PARTY_NOTICES.md"),
+                    str(root / "localshift_py" / "legal"),
+                ],
                 "includes": [
                     "PySide6.QtCore",
                     "PySide6.QtGui",
@@ -67,8 +73,8 @@ if __name__ == "__main__":
                     "NSHighResolutionCapable": True,
                 },
                 "argv_emulation": False,
-                "dist_dir": "localshift_py/dist",
-                "bdist_base": "localshift_py/build",
+                "dist_dir": "dist",
+                "bdist_base": "build",
             }
         },
     )

@@ -248,21 +248,13 @@ Packaging has not been fully validated yet — code signing, bundled plugins and
 
 ---
 
-## 📜 License
+## 📜 Licence and third-party notices
 
-LocalShift is free software released under the **[GNU Affero General Public License v3.0](LICENSE)** (AGPL-3.0).
+LocalShift is intended to be released under the **GNU Affero General Public License version 3.0 only (AGPL-3.0-only)**. The official licence text in [`LICENSE`](LICENSE) is unchanged. Copyright ownership authority for all LocalShift source contributions is not yet verified; see [`COPYRIGHT.md`](COPYRIGHT.md).
 
-You may use, modify and redistribute it under the terms of that license. If you distribute a modified version, or let others interact with it over a network, you must make the corresponding source code available under the same license.
+Third-party dependencies retain their own licences. The inspected dependency versions, native codec inventory, required notices, and unresolved release-specific conditions are recorded in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md). In particular, the pillow-heif 1.9.0 binary-wheel manifest describes its wheel licence as “GPLv2” while the x265 component grant permits GPL version 2 or later; the wheel-wide wording still needs authoritative clarification. Qt is intended to use its LGPL-3.0-only route, subject to replacement/relinking and notice requirements.
 
-LocalShift builds on these open-source projects, each under its own license:
-
-| Package | License |
-|---|---|
-| [PyMuPDF](https://github.com/pymupdf/PyMuPDF) | AGPL-3.0 (or commercial) |
-| [PySide6 / Qt](https://doc.qt.io/qtforpython-6/) | LGPL-3.0 |
-| [Pillow](https://github.com/python-pillow/Pillow) | HPND |
-| [pillow-heif](https://github.com/bigcat88/pillow_heif) | BSD-3-Clause |
-| [PyObjC](https://github.com/ronaldoussoren/pyobjc) | MIT |
+For binary releases, the exact release source, dependency source/provenance, build scripts, Qt replacement instructions, and applicable installation information must accompany the corresponding release. See [`legal/CORRESPONDING_SOURCE.md`](legal/CORRESPONDING_SOURCE.md). These records are not a claim that an existing app or DMG satisfies those requirements.
 
 ---
 
