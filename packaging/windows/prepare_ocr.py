@@ -1,6 +1,7 @@
 """Stage a hash-pinned Windows Tesseract installer for the existing preflight."""
 import argparse
 import ctypes
+from functools import lru_cache
 from hashlib import sha256
 from importlib import metadata
 import json
@@ -62,16 +63,47 @@ def windows_system_directory():
 
 
 def microsoft_signed(path):
-    """Accept only a valid Microsoft signature, including catalog signatures."""
+    """Inspect the embedded or catalog signature and report the result."""
     literal = str(path).replace("'", "''")
     command = (
         f"$s = Get-AuthenticodeSignature -LiteralPath '{literal}'; "
-        "if ($s.Status -eq 'Valid' -and $s.SignerCertificate -and "
-        "$s.SignerCertificate.Subject -like '*O=Microsoft Corporation*') { exit 0 }; exit 1"
+        "@{ status = [string]$s.Status; "
+        "subject = [string]$s.SignerCertificate.Subject } | ConvertTo-Json -Compress"
     )
     result = subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', command],
                             capture_output=True, text=True, timeout=30, check=False)
-    return result.returncode == 0
+    if result.returncode:
+        return False, f'Authenticode command failed (exit {result.returncode}): {result.stderr.strip()[:200]}'
+    try:
+        signature = json.loads(result.stdout)
+    except json.JSONDecodeError:
+        return False, f'Authenticode returned unreadable output: {result.stdout.strip()[:200]}'
+    status = signature.get('status', '')
+    subject = signature.get('subject', '')
+    valid = status == 'Valid' and 'O=Microsoft Corporation' in subject
+    return valid, f'Authenticode status={status}, signer={subject or "none"}'
+
+
+@lru_cache(maxsize=1)
+def known_dll_names():
+    """Read the native Windows loader's KnownDLLs list, not a hand-made list."""
+    if os.name != 'nt':
+        raise RuntimeError('KnownDLL lookup requires native Windows.')
+    import winreg
+
+    names = set()
+    key_name = r'SYSTEM\CurrentControlSet\Control\Session Manager\KnownDLLs'
+    with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, key_name) as key:
+        index = 0
+        while True:
+            try:
+                _, value, kind = winreg.EnumValue(key, index)
+            except OSError:
+                break
+            if kind == winreg.REG_SZ and isinstance(value, str) and value.lower().endswith('.dll'):
+                names.add(value.lower())
+            index += 1
+    return frozenset(names)
 
 
 def api_set_available(name):
@@ -90,23 +122,42 @@ def api_set_available(name):
     return True
 
 
-def is_windows_system_dll(name, *, system_dir=None, signature_verifier=None,
-                          api_set_resolver=None):
-    """Recognize OS DLLs by their native location and verified publisher."""
+def classify_windows_system_dll(name, *, system_dir=None, signature_verifier=None,
+                                api_set_resolver=None, known_dlls=None):
+    """Return whether Windows supplies the DLL and the evidence for that decision."""
     name = name.lower()
     if name.startswith(('api-ms-win-', 'ext-ms-win-')) and re.fullmatch(r'[a-z0-9_.-]+\.dll', name):
         resolve = api_set_resolver or api_set_available
-        return resolve(name)
+        found = resolve(name)
+        return found, 'Windows loader resolved API-set contract' if found else 'API-set contract did not resolve'
     if not re.fullmatch(r'[a-z0-9][a-z0-9_.-]*\.dll', name):
-        return False
+        return False, 'invalid DLL name'
     if name != 'msvcrt.dll' and name.startswith(REDISTRIBUTABLE_PREFIXES):
-        return False
+        return False, 'redistributable runtime must be bundled'
     directory = system_dir if system_dir is not None else windows_system_directory()
     path = directory / name
     if not path.is_file():
-        return False
+        return False, f'absent from native Windows system directory: {path}'
+    if known_dlls is None:
+        try:
+            known_dlls = known_dll_names()
+        except OSError as exc:
+            known_dlls = ()
+            print(f'KnownDLL registry lookup unavailable: {exc}', flush=True)
+    if name in known_dlls:
+        return True, f'Windows loader KnownDLL present in {directory}'
     verify = signature_verifier or microsoft_signed
-    return verify(path)
+    result = verify(path)
+    if isinstance(result, tuple):
+        valid, detail = result
+    else:
+        valid, detail = bool(result), 'signature verifier accepted file' if result else 'signature verifier rejected file'
+    return bool(valid), f'{detail}; system path={path}'
+
+
+def is_windows_system_dll(name, **kwargs):
+    """Compatibility predicate for callers that do not need diagnostics."""
+    return classify_windows_system_dll(name, **kwargs)[0]
 
 
 def check_dependency_closure(ocr_dir):
@@ -121,10 +172,12 @@ def check_dependency_closure(ocr_dir):
             if name in available:
                 continue
             if name not in system_cache:
-                system_cache[name] = is_windows_system_dll(name)
-            if system_cache[name]:
+                system_cache[name] = classify_windows_system_dll(name)
+                print(f'OCR dependency {name}: {system_cache[name][1]}', flush=True)
+            if system_cache[name][0]:
                 continue
-            raise ValueError(f'Unbundled non-system DLL imported by {path.name}: {name}')
+            raise ValueError(f'Unbundled non-system DLL imported by {path.name}: {name} '
+                             f'({system_cache[name][1]})')
     return imports
 
 
