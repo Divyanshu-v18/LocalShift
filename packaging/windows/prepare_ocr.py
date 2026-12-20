@@ -1,10 +1,14 @@
 """Stage a hash-pinned Windows Tesseract installer for the existing preflight."""
 import argparse
+import ctypes
 from hashlib import sha256
 from importlib import metadata
 import json
+import os
 from pathlib import Path
+import re
 import shutil
+import subprocess
 import sys
 
 from preflight import STAGING, check_staging, check_x64_pe
@@ -13,18 +17,10 @@ MODEL_SHA256 = 'daa0c97d651c19fba3b25e81317cd697e9908c8208090c94c3905381c23fc047
 APACHE_SHA256 = 'cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30'
 LEPTONICA_SHA256 = '87829abb5bbb00b55a107365da89e9a33f86c4250169e5a1e5588505be7d5806'
 
-# Windows system DLLs/API sets are supplied by supported Windows versions. In
-# particular, VC and MinGW runtime DLLs are deliberately not exempted.
-SYSTEM_DLLS = {
-    'advapi32.dll', 'bcrypt.dll', 'comctl32.dll', 'comdlg32.dll', 'crypt32.dll',
-    'cryptbase.dll', 'cryptui.dll', 'dnsapi.dll', 'gdi32.dll', 'imm32.dll',
-    'iphlpapi.dll', 'kernel32.dll', 'kernelbase.dll', 'mpr.dll', 'msvcrt.dll',
-    'ncrypt.dll', 'netapi32.dll', 'normaliz.dll', 'ntdll.dll', 'ole32.dll',
-    'oleacc.dll', 'oleaut32.dll', 'psapi.dll', 'rpcrt4.dll', 'secur32.dll',
-    'setupapi.dll', 'shell32.dll', 'shlwapi.dll', 'ucrtbase.dll', 'user32.dll',
-    'userenv.dll', 'version.dll', 'winhttp.dll', 'winmm.dll', 'wintrust.dll',
-    'ws2_32.dll', 'wtsapi32.dll',
-}
+# These redistributable runtimes must remain adjacent to Tesseract even if the
+# build runner happens to have copies installed in its system directory.
+REDISTRIBUTABLE_PREFIXES = ('vcruntime', 'msvcp', 'msvcr', 'vcomp', 'concrt',
+                            'mfc', 'libgcc', 'libstdc++', 'libwinpthread')
 
 
 def digest(path):
@@ -54,15 +50,79 @@ def imported_dlls(path):
         image.close()
 
 
+def windows_system_directory():
+    """Get the native 64-bit Windows system directory from the OS."""
+    if os.name != 'nt':
+        raise RuntimeError('Windows system DLL classification requires native Windows.')
+    buffer = ctypes.create_unicode_buffer(32768)
+    size = ctypes.windll.kernel32.GetSystemDirectoryW(buffer, len(buffer))
+    if not size or size >= len(buffer):
+        raise RuntimeError('Could not locate the Windows system directory.')
+    return Path(buffer.value)
+
+
+def microsoft_signed(path):
+    """Accept only a valid Microsoft signature, including catalog signatures."""
+    literal = str(path).replace("'", "''")
+    command = (
+        f"$s = Get-AuthenticodeSignature -LiteralPath '{literal}'; "
+        "if ($s.Status -eq 'Valid' -and $s.SignerCertificate -and "
+        "$s.SignerCertificate.Subject -like '*O=Microsoft Corporation*') { exit 0 }; exit 1"
+    )
+    result = subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', command],
+                            capture_output=True, text=True, timeout=30, check=False)
+    return result.returncode == 0
+
+
+def api_set_available(name):
+    """Ask the Windows loader to resolve an API-set contract from System32."""
+    if os.name != 'nt':
+        raise RuntimeError('API-set resolution requires native Windows.')
+    kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
+    load = kernel32.LoadLibraryExW
+    load.argtypes = (ctypes.c_wchar_p, ctypes.c_void_p, ctypes.c_uint)
+    load.restype = ctypes.c_void_p
+    module = load(name, None, 0x00000800)  # LOAD_LIBRARY_SEARCH_SYSTEM32
+    if not module:
+        return False
+    kernel32.FreeLibrary.argtypes = (ctypes.c_void_p,)
+    kernel32.FreeLibrary(module)
+    return True
+
+
+def is_windows_system_dll(name, *, system_dir=None, signature_verifier=None,
+                          api_set_resolver=None):
+    """Recognize OS DLLs by their native location and verified publisher."""
+    name = name.lower()
+    if name.startswith(('api-ms-win-', 'ext-ms-win-')) and re.fullmatch(r'[a-z0-9_.-]+\.dll', name):
+        resolve = api_set_resolver or api_set_available
+        return resolve(name)
+    if not re.fullmatch(r'[a-z0-9][a-z0-9_.-]*\.dll', name):
+        return False
+    if name != 'msvcrt.dll' and name.startswith(REDISTRIBUTABLE_PREFIXES):
+        return False
+    directory = system_dir if system_dir is not None else windows_system_directory()
+    path = directory / name
+    if not path.is_file():
+        return False
+    verify = signature_verifier or microsoft_signed
+    return verify(path)
+
+
 def check_dependency_closure(ocr_dir):
     binaries = [ocr_dir / 'tesseract.exe', *sorted(ocr_dir.glob('*.dll'))]
     available = {path.name.lower() for path in binaries}
     imports = {}
+    system_cache = {}
     for path in binaries:
         check_x64_pe(path, dll=path.suffix.lower() == '.dll')
         imports[path.name] = sorted(imported_dlls(path))
         for name in imports[path.name]:
-            if name in available or name in SYSTEM_DLLS or name.startswith(('api-ms-win-', 'ext-ms-win-')):
+            if name in available:
+                continue
+            if name not in system_cache:
+                system_cache[name] = is_windows_system_dll(name)
+            if system_cache[name]:
                 continue
             raise ValueError(f'Unbundled non-system DLL imported by {path.name}: {name}')
     return imports
