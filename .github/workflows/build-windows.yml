@@ -31,6 +31,11 @@ jobs:
           python -m pip install --only-binary=:all: -r requirements-dev.txt -r packaging/windows/requirements.txt
           python -m pip check
 
+      - name: Diagnose native Windows DLL classification
+        run: |
+          python packaging/windows/prepare_ocr.py --diagnose-system-dlls
+          if ($LASTEXITCODE -ne 0) { throw 'Windows system DLL classification failed.' }
+
       - name: Download and verify pinned OCR sources
         run: |
           $source = Join-Path $env:RUNNER_TEMP 'localshift-ocr-source'

@@ -66,7 +66,8 @@ def microsoft_signed(path):
     """Inspect the embedded or catalog signature and report the result."""
     literal = str(path).replace("'", "''")
     command = (
-        f"$s = Get-AuthenticodeSignature -LiteralPath '{literal}'; "
+        f"$s = Get-AuthenticodeSignature -LiteralPath '{literal}' -ErrorAction SilentlyContinue; "
+        "if ($null -eq $s) { $s = @{ Status = 'NoResult'; SignerCertificate = $null } }; "
         "@{ status = [string]$s.Status; "
         "subject = [string]$s.SignerCertificate.Subject } | ConvertTo-Json -Compress"
     )
@@ -106,6 +107,17 @@ def known_dll_names():
     return frozenset(names)
 
 
+def windows_resource_protected(path):
+    """Ask Windows Resource Protection whether this exact OS file is protected."""
+    if os.name != 'nt':
+        raise RuntimeError('Windows Resource Protection requires native Windows.')
+    sfc = ctypes.WinDLL('sfc', use_last_error=True)
+    query = sfc.SfcIsFileProtected
+    query.argtypes = (ctypes.c_void_p, ctypes.c_wchar_p)
+    query.restype = ctypes.c_int
+    return bool(query(None, str(path)))
+
+
 def api_set_available(name):
     """Ask the Windows loader to resolve an API-set contract from System32."""
     if os.name != 'nt':
@@ -123,7 +135,8 @@ def api_set_available(name):
 
 
 def classify_windows_system_dll(name, *, system_dir=None, signature_verifier=None,
-                                api_set_resolver=None, known_dlls=None):
+                                api_set_resolver=None, known_dlls=None,
+                                protected_verifier=None):
     """Return whether Windows supplies the DLL and the evidence for that decision."""
     name = name.lower()
     if name.startswith(('api-ms-win-', 'ext-ms-win-')) and re.fullmatch(r'[a-z0-9_.-]+\.dll', name):
@@ -138,6 +151,10 @@ def classify_windows_system_dll(name, *, system_dir=None, signature_verifier=Non
     path = directory / name
     if not path.is_file():
         return False, f'absent from native Windows system directory: {path}'
+    try:
+        check_x64_pe(path, dll=True)
+    except (OSError, ValueError) as exc:
+        return False, f'system-directory file is not a valid x64 DLL: {exc}'
     if known_dlls is None:
         try:
             known_dlls = known_dll_names()
@@ -146,6 +163,12 @@ def classify_windows_system_dll(name, *, system_dir=None, signature_verifier=Non
             print(f'KnownDLL registry lookup unavailable: {exc}', flush=True)
     if name in known_dlls:
         return True, f'Windows loader KnownDLL present in {directory}'
+    protected = protected_verifier or windows_resource_protected
+    try:
+        if protected(path):
+            return True, f'Windows Resource Protection protects x64 system file: {path}'
+    except (OSError, RuntimeError) as exc:
+        print(f'Windows Resource Protection lookup unavailable for {name}: {exc}', flush=True)
     verify = signature_verifier or microsoft_signed
     result = verify(path)
     if isinstance(result, tuple):
@@ -158,6 +181,23 @@ def classify_windows_system_dll(name, *, system_dir=None, signature_verifier=Non
 def is_windows_system_dll(name, **kwargs):
     """Compatibility predicate for callers that do not need diagnostics."""
     return classify_windows_system_dll(name, **kwargs)[0]
+
+
+def diagnose_system_dlls():
+    """Fail early on Windows if OS identities or negative controls are wrong."""
+    expected_system = ('kernel32.dll', 'bcrypt.dll', 'msimg32.dll',
+                       'user32.dll', 'gdi32.dll', 'advapi32.dll')
+    expected_missing = ('localshift-missing-vendor.dll', 'api-ms-win-localshift-fabricated.dll')
+    failed = []
+    for name, should_be_system in ((*[(name, True) for name in expected_system],
+                                    *[(name, False) for name in expected_missing])):
+        accepted, reason = classify_windows_system_dll(name)
+        print(f'{name}: {"Windows system" if accepted else "must bundle or unavailable"} — {reason}',
+              flush=True)
+        if accepted != should_be_system:
+            failed.append(name)
+    if failed:
+        raise ValueError('Windows DLL classifier diagnostic failed: ' + ', '.join(failed))
 
 
 def check_dependency_closure(ocr_dir):
@@ -267,12 +307,19 @@ def prepare(extracted, model, engine_license, model_license, leptonica_license, 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--extracted', type=Path, required=True)
-    parser.add_argument('--model', type=Path, required=True)
-    parser.add_argument('--engine-license', type=Path, required=True)
-    parser.add_argument('--model-license', type=Path, required=True)
-    parser.add_argument('--leptonica-license', type=Path, required=True)
+    parser.add_argument('--diagnose-system-dlls', action='store_true')
+    parser.add_argument('--extracted', type=Path)
+    parser.add_argument('--model', type=Path)
+    parser.add_argument('--engine-license', type=Path)
+    parser.add_argument('--model-license', type=Path)
+    parser.add_argument('--leptonica-license', type=Path)
     args = parser.parse_args()
+    if args.diagnose_system_dlls:
+        diagnose_system_dlls()
+        return
+    for name in ('extracted', 'model', 'engine_license', 'model_license', 'leptonica_license'):
+        if getattr(args, name) is None:
+            parser.error(f'--{name.replace("_", "-")} is required for staging')
     print(prepare(args.extracted, args.model, args.engine_license,
                   args.model_license, args.leptonica_license))
 
