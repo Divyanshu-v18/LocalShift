@@ -1,12 +1,13 @@
 """Bounded, local file details and private metadata reports."""
 from datetime import datetime, timezone
+import stat
 from pathlib import Path
 import warnings
+import pymupdf
 from PIL import Image, ExifTags
-from .converter import _input_path, _destination, _pixel_limit, _publish, _save_pdf
+from .converter import _input_path, _destination, _pixel_limit, _publish
 from .formats import capabilities, INPUT_EXTENSIONS, PIL_FORMATS, validate_image_format
 from .settings import Settings
-from .pdf_runtime import require_pymupdf
 from .errors import (CorruptFileError, CodecUnavailableError, SafetyLimitError,
                      FileAccessError, InvalidInputError, ConversionError, OutputError)
 
@@ -34,10 +35,14 @@ def _value(value, depth=0):
 def inspect_file(path, metadata=False, settings=None):
     settings = settings or Settings()
     # General file info is intentionally available for unknown types, even empty files.
-    source = _input_path(path, settings, allow_empty=True)
+    try:
+        source = _input_path(path, settings)
+    except CorruptFileError:
+        source = Path(path).expanduser().absolute()
+        if not stat.S_ISREG(source.lstat().st_mode) or source.stat().st_size:
+            raise
     st = source.stat()
     fmt = INPUT_EXTENSIONS.get(source.suffix.lower())
-    pymupdf = require_pymupdf() if fmt == 'PDF' else None
     lines = [f'Name: {source.name}', f'Size: {st.st_size} bytes',
              f'Type: {fmt or "Unknown / general file"}',
              f'Created: {_date(getattr(st,"st_birthtime",None))}', f'Modified: {_date(st.st_mtime)}']
@@ -87,7 +92,7 @@ def inspect_file(path, metadata=False, settings=None):
     return text
 
 
-def _write_report_pdf(text, dest, settings, pymupdf):
+def _write_report_pdf(text, dest, settings):
     """Paginate measured Unicode text; explicitly escape unsupported glyphs."""
     font = pymupdf.Font('cjk')
     size, width = 10, 515
@@ -113,7 +118,7 @@ def _write_report_pdf(text, dest, settings, pymupdf):
                 y = 50
             page.insert_text((40,y), line, fontsize=size, fontname='ReportFont')
             y += 14
-        _save_pdf(doc, dest, deflate=True)
+        doc.save(str(dest), deflate=True)
     with pymupdf.open(str(dest)) as check:
         if check.is_repaired or not check.page_count or not check[0].get_text().strip():
             raise OutputError('Report PDF failed verification.')
@@ -123,7 +128,6 @@ def export_report(path, metadata=False, report_format='TXT', settings=None):
     settings = settings or Settings()
     if report_format not in ('TXT','PDF'):
         raise ValueError('Report format must be TXT or PDF.')
-    pymupdf = require_pymupdf() if report_format == 'PDF' else None
     # Always inspect here, even if caller has already displayed a report.
     text = inspect_file(path, metadata, settings)
     source = Path(path).expanduser().absolute()
@@ -131,5 +135,5 @@ def export_report(path, metadata=False, report_format='TXT', settings=None):
     stem = source.stem + ('-metadata' if metadata else '-info')
     def write(dest):
         if report_format == 'TXT': dest.write_text(text, encoding='utf-8')
-        else: _write_report_pdf(text, dest, settings, pymupdf)
+        else: _write_report_pdf(text, dest, settings)
     return _publish(folder, stem, '.'+report_format.lower(), write)

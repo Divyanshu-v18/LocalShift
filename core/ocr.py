@@ -12,9 +12,8 @@ from .errors import UnsupportedFormatError,SafetyLimitError,OutputError
 
 def recognize_file(path,recognize,settings=None,*,scanned_only=False):
     settings=settings or Settings(); source=_input_path(path,settings)
-    if recognize is None:
-        raise UnsupportedFormatError('No offline OCR engine is available.')
     def read(image):
+        if recognize is None: raise UnsupportedFormatError('Offline OCR requires Apple Vision on macOS.')
         with BytesIO() as data:
             image.save(data,format='PNG'); return recognize(data.getvalue())
     def write(dest):

@@ -2,11 +2,11 @@
 from contextlib import contextmanager
 from io import BytesIO
 from pathlib import Path
-from .converter import (_input_path, _destination, _publish, _save_pdf,
+import pymupdf
+from .converter import (_input_path, _destination, _publish,
                         _pixel_limit, _write_image, _rollback)
 from .formats import capabilities, input_format, IMAGE_FORMATS, EXTENSIONS
 from .settings import Settings
-from .pdf_runtime import require_pymupdf
 from .errors import (ConversionError, CorruptFileError, UnsupportedFormatError,
                      SafetyLimitError, FileAccessError, OutputError, CodecUnavailableError)
 from PIL import Image
@@ -18,7 +18,6 @@ def open_pdf(path, settings):
     source = _input_path(path, settings)
     if input_format(source) != 'PDF':
         raise UnsupportedFormatError('Choose a PDF file.')
-    pymupdf = require_pymupdf()
     try:
         with pymupdf.open(str(source)) as doc:
             if not doc.is_pdf or doc.is_repaired:
@@ -43,7 +42,6 @@ def images_to_pdf(paths, settings=None, *, progress=lambda count: None):
     if not 1 <= len(paths) <= settings.max_pdf_pages:
         raise SafetyLimitError('Choose between 1 and the configured maximum number of images.')
     sources = [_input_path(p, settings) for p in paths]
-    pymupdf = require_pymupdf()
     folder = _destination(sources[0], None, settings)
     def write(dest):
         total = 0
@@ -63,7 +61,7 @@ def images_to_pdf(paths, settings=None, *, progress=lambda count: None):
                     image.save(data, format='PNG')
                     page.insert_image(page.rect, stream=data.getvalue())
                 progress(i)
-            _save_pdf(doc, dest, deflate=True)
+            doc.save(str(dest), deflate=True)
         with pymupdf.open(str(dest)) as check:
             if check.is_repaired or check.page_count != len(sources) or not all(p.get_images() for p in check):
                 raise OutputError('Combined PDF failed verification.')
@@ -98,7 +96,6 @@ def pdf_to_pictures(path, target, settings=None):
     if target not in ('PNG', 'JPG', 'JPEG'):
         raise UnsupportedFormatError('Choose PNG or JPEG output.')
     source = _input_path(path, settings)
-    pymupdf = require_pymupdf()
     folder = _destination(source, None, settings)
     made = []
     try:
@@ -121,9 +118,11 @@ def pdf_to_pictures(path, target, settings=None):
                 pix = doc[i].get_pixmap(matrix=matrix, colorspace=pymupdf.csRGB, alpha=False)
                 _pixel_limit(pix.width, pix.height, settings)
                 with Image.frombytes('RGB', (pix.width, pix.height), pix.samples) as image:
-                    _publish(folder, f'{source.stem}-page-{i+1}', EXTENSIONS[target],
-                             lambda dest: _write_image(image, target, dest, settings), published=made)
+                    output = _publish(folder, f'{source.stem}-page-{i+1}', EXTENSIONS[target],
+                                      lambda dest: _write_image(image, target, dest, settings))
+                st = output.lstat()
+                made.append((output, (st.st_dev, st.st_ino)))
         return [p for p, _ in made]
-    except BaseException:
+    except Exception:
         _rollback(made)
         raise

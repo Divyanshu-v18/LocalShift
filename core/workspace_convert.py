@@ -7,7 +7,6 @@ from .formats import (capabilities, input_format, normalize_format, IMAGE_FORMAT
                       PIL_FORMATS, EXTENSIONS, validate_image_format)
 from .errors import (ConversionError, CorruptFileError, UnsupportedFormatError,
                      CodecUnavailableError, FileAccessError, SafetyLimitError)
-from .pdf_runtime import require_pymupdf
 from .settings import Settings
 
 
@@ -44,8 +43,6 @@ def convert_image(path, target, settings=None):
     settings = settings or Settings()
     source = _input_path(path, settings)
     target = normalize_format(target)
-    if target == 'PDF':
-        require_pymupdf()
     if not capabilities()[target].can_write:
         raise CodecUnavailableError(f'{target} encoder unavailable.')
     folder = _destination(source, None, settings)

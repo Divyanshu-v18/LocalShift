@@ -2,12 +2,6 @@
 WIDTH, HEIGHT = 1040, 720
 MIN_WIDTH, MIN_HEIGHT = 900, 640
 TEAL = '#45c9c2'
-SYSTEM_CONTRAST_STYLE = '''
-QFrame[card="true"], QFrame[drop="true"] { border: 1px solid palette(window-text); }
-QFrame[card="true"]:focus { border: 2px solid palette(highlight); }
-QLabel[heading="true"] { font-size: 23px; font-weight: 700; }
-QLabel[section="true"] { font-size: 15px; font-weight: 600; }
-'''
 STYLE = '''
 QWidget#workspace, QWidget#workspaceBody { background: #202124; color: #f1f1f3; }
 QWidget { color: #f1f1f3; font-size: 13px; }

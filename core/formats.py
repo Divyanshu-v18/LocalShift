@@ -12,8 +12,7 @@ from typing import Iterable
 
 from PIL import Image
 
-from .errors import UnsupportedFormatError, CorruptFileError, PdfDependencyError
-from .pdf_runtime import require_pymupdf
+from .errors import UnsupportedFormatError, CorruptFileError
 
 IMAGE_FORMATS = ("JPG", "JPEG", "PNG", "WEBP", "HEIC", "HEIF", "AVIF", "TIFF", "BMP", "GIF")
 FORMATS = (*IMAGE_FORMATS, "PDF", "SVG")
@@ -101,10 +100,7 @@ def _probe_image(name: str) -> Capability:
 
 def _probe_pdf() -> Capability:
     try:
-        pymupdf = require_pymupdf()
-    except PdfDependencyError as exc:
-        return Capability(False, False, "PyMuPDF", str(exc))
-    try:
+        import pymupdf
         with pymupdf.open() as doc:
             doc.new_page(width=20, height=20)
             data = doc.tobytes()

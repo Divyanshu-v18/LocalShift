@@ -1,8 +1,6 @@
 """Regression tests for security audit fixes (P07-1, P07-2, P10-1, P10-2, P10-3)."""
 from pathlib import Path
 import stat
-import sys
-from types import SimpleNamespace
 from PIL import Image
 import pymupdf
 import pytest
@@ -226,7 +224,6 @@ def test_pdf_actions_stripped_on_merge_and_organize(tmp_path):
                 assert "AA" not in keys
 
 
-@pytest.mark.skipif(sys.platform == 'win32', reason='Tests POSIX permission modes')
 def test_workspace_window_ini_permissions(tmp_path):
     """P07-2: workspace-window.ini is 0o600 and its parent directory is 0o700."""
     PySide6 = pytest.importorskip("PySide6")
@@ -238,8 +235,6 @@ def test_workspace_window_ini_permissions(tmp_path):
     pref_path = tmp_path / "config" / "settings.json"
 
     class DummyController:
-        adapter = SimpleNamespace(workspace_quit_action=False)
-        workspace_only = False
         preference_path = pref_path
         prefs = Preferences()
         def quit(self): pass

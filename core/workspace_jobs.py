@@ -11,7 +11,6 @@ from .compress import compress_image
 from .pdf_advanced import merge_pdfs, organize_pdf, raster_copy
 from .protect import password_pdf
 from .ocr import recognize_file
-from .windows_paths import selection_key, source_key
 
 ADVANCED = {
     'compress': (('compress_image','Compress image'),('target','Set image file size'),('pdf_compress','Compress PDF')),
@@ -53,40 +52,32 @@ def input_kind(operation):
 def run_jobs(paths, operation, settings, report='VIEW', *, validate_local=lambda path, directory=False: None,
              progress=lambda n: None, options=None, recognize=None):
     options = options or {}
-    distinct = {source_key(p): p for p in (Path(p).expanduser().absolute() for p in paths)}
-    if not distinct:
+    paths = tuple(dict.fromkeys(Path(p).expanduser().absolute() for p in paths))
+    if not paths:
         raise InvalidInputError('Choose a file first.')
     if operation not in {op for group in ('convert','pdf','info',*ADVANCED) for op,_ in operations(group)}:
         raise UnsupportedFormatError('This workspace operation is unavailable.')
     if report not in ('VIEW','TXT','PDF'):
         raise ValueError('Unknown report format.')
-    grouped = {}
-    for path in distinct.values():
-        grouped.setdefault(selection_key(path), []).append(path)
-    groups = tuple(tuple(group) for group in grouped.values())
-
     def check(p):
         validate_local(p)
         if operation not in ('info','metadata') or report != 'VIEW':
             validate_local(settings.output_dir or p.parent, directory=True)
     if operation in ('combined','merge'):
-        paths = tuple(group[0] for group in groups)
-        sources = tuple(distinct.values())
         try:
             for p in paths: validate_local(p)
             validate_local(settings.output_dir or paths[0].parent, directory=True)
             output = (images_to_pdf if operation=='combined' else merge_pdfs)(paths, settings, progress=progress)
-            return (JobResult('Images to one PDF' if operation=='combined' else 'Merge PDFs', output.name, (output,), sources=sources),)
+            return (JobResult('Images to one PDF' if operation=='combined' else 'Merge PDFs', output.name, (output,), sources=paths),)
         except Exception as exc:
-            return (JobResult('Images to one PDF' if operation=='combined' else 'Merge PDFs', friendly_error(exc), success=False, sources=sources),)
+            return (JobResult('Images to one PDF' if operation=='combined' else 'Merge PDFs', friendly_error(exc), success=False, sources=paths),)
     results = []
-    for i, sources in enumerate(groups, 1):
-        p = sources[0]
+    for i,p in enumerate(paths,1):
         try:
             check(p)
             if operation in ('info','metadata'):
                 if report == 'VIEW':
-                    results.append(JobResult(p.name, inspect_file(p, operation=='metadata', settings), sources=sources))
+                    results.append(JobResult(p.name, inspect_file(p, operation=='metadata', settings), sources=(p,)))
                     continue
                 outputs = (export_report(p, operation=='metadata', report, settings),)
             elif operation.startswith('pdf:'):
@@ -98,9 +89,9 @@ def run_jobs(paths, operation, settings, report='VIEW', *, validate_local=lambda
             elif operation in ('split','extract','reorder'): outputs=organize_pdf(p,operation,options,settings)
             elif operation in ('protect_pdf','unlock_pdf'): outputs=(password_pdf(p,operation,options.get('password',''),settings),)
             else: outputs = (convert_image(p, 'PDF' if operation=='separate' else operation, settings),)
-            results.append(JobResult(p.name, '\n'.join(x.name for x in outputs), outputs, sources=sources))
+            results.append(JobResult(p.name, '\n'.join(x.name for x in outputs), outputs, sources=(p,)))
         except Exception as exc:
-            results.append(JobResult(p.name, friendly_error(exc), success=False, sources=sources))
+            results.append(JobResult(p.name, friendly_error(exc), success=False, sources=(p,)))
         finally:
             progress(i)
     return tuple(results)
@@ -111,21 +102,20 @@ def summarize_results(paths, results, *, inspection=False):
     completed = set()
     failed = set()
     errors = []
-    by_key = {source_key(p): p for p in paths}
+    paths = tuple(paths)
     for result in results:
-        sources = tuple(key for p in result.sources if (key := source_key(p)) in by_key)
+        sources = tuple(p for p in result.sources if p in paths)
         if result.success:
             completed.update(sources)
         else:
             # A startup/worker-wide failure has no source attribution.
-            affected = sources or by_key
-            failed.update(affected)
-            errors.extend(f'{by_key[key].name}: {result.text}' for key in affected)
+            failed.update(sources or paths)
+            errors.extend(f'{p.name}: {result.text}' for p in (sources or paths))
     completed.difference_update(failed)
-    missing = set(by_key)-completed-failed
+    missing = set(paths)-completed-failed
     if missing:
         failed.update(missing)
-        errors.extend(f'{p.name}: No result returned for this file.' for key, p in by_key.items() if key in missing)
+        errors.extend(f'{p.name}: No result returned for this file.' for p in paths if p in missing)
     verb = 'inspected' if inspection else 'converted'
     count = len(completed)
     status = f'{count} {verb}, {len(failed)} failed' if failed else f'{count} {"file" if count==1 else "files"} {verb}'
