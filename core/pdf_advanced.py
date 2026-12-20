@@ -2,10 +2,10 @@
 import math
 from contextlib import ExitStack
 from io import BytesIO
-import pymupdf as pdf
 from PIL import Image, ImageDraw
-from .converter import _input_path,_destination,_publish,_rollback,_pixel_limit
+from .converter import _input_path,_destination,_publish,_rollback,_pixel_limit,_save_pdf
 from .pdf_tools import open_pdf
+from .pdf_runtime import require_pymupdf
 from .settings import Settings
 from .errors import InvalidInputError,SafetyLimitError,OutputError
 from .edit import pixel_rect
@@ -63,20 +63,22 @@ def _strip_pdf_actions(doc):
                     doc.xref_set_key(xref, key, 'null')
 
 
-def save_document(doc,source,settings,suffix,**kwargs):
+def save_document(doc,source,settings,suffix,*,published=None,**kwargs):
+    pdf = require_pymupdf()
     if not 1<=doc.page_count<=settings.max_pdf_pages: raise SafetyLimitError('Output exceeds the PDF page limit.')
     _strip_pdf_actions(doc)
     def write(dest):
-        doc.save(str(dest),garbage=4,deflate=True,**kwargs)
+        _save_pdf(doc,dest,garbage=4,deflate=True,**kwargs)
         with pdf.open(str(dest)) as check:
             if check.is_repaired or check.page_count!=doc.page_count: raise OutputError('PDF verification failed.')
-    return _publish(_destination(source,None,settings),source.stem+suffix,'.pdf',write)
+    return _publish(_destination(source,None,settings),source.stem+suffix,'.pdf',write,published=published)
 
 
 def merge_pdfs(paths,settings=None,progress=lambda n:None):
     settings=settings or Settings(); paths=tuple(paths)
     if not paths: raise InvalidInputError('Choose PDFs first.')
     source=_input_path(paths[0],settings)
+    pdf = require_pymupdf()
     with pdf.open() as out:
         for i,path in enumerate(paths,1):
             with open_pdf(path,settings) as doc:
@@ -87,6 +89,7 @@ def merge_pdfs(paths,settings=None,progress=lambda n:None):
 
 
 def subset(doc,indices):
+    pdf = require_pymupdf()
     out=pdf.open()
     try:
         for i in indices: out.insert_pdf(doc,from_page=i,to_page=i)
@@ -107,13 +110,13 @@ def organize_pdf(path,operation,options=None,settings=None):
         try:
             for i,group in enumerate(groups,1):
                 with subset(doc,group) as out:
-                    result=save_document(out,source,settings,f'-split-{i}' if operation=='split' else '-'+('reordered' if operation=='reorder' else 'extracted'))
-                    st=result.lstat(); outputs.append((result,(st.st_dev,st.st_ino)))
+                    save_document(out,source,settings,f'-split-{i}' if operation=='split' else '-'+('reordered' if operation=='reorder' else 'extracted'),published=outputs)
             return tuple(p for p,_ in outputs)
-        except Exception: _rollback(outputs); raise
+        except BaseException: _rollback(outputs); raise
 
 
 def raster_page(page,settings,edge=3200):
+    pdf = require_pymupdf()
     r=page.rect
     if not all(math.isfinite(v) and v>0 for v in (r.width,r.height)): raise InvalidInputError('Invalid PDF dimensions.')
     scale=min(settings.pdf_dpi/72,edge/max(r.width,r.height)); matrix=pdf.Matrix(scale,scale)
@@ -126,6 +129,7 @@ def raster_copy(path,operation,options=None,settings=None):
     options=options or {}; settings=settings or Settings(); source=_input_path(path,settings)
     if operation not in ('pdf_compress','pdf_redact','clean_pdf'): raise InvalidInputError('Unknown raster operation.')
     if operation=='pdf_redact' and not options.get('redact'): raise InvalidInputError('Choose and verify a redaction area first.')
+    pdf = require_pymupdf()
     def write(dest):
         total=0
         with open_pdf(source,settings) as doc,pdf.open() as out:
@@ -139,7 +143,7 @@ def raster_copy(path,operation,options=None,settings=None):
                         if operation=='pdf_compress': payload=jpeg_bytes(image,settings.image_quality)
                         else: image.save(data,format='PNG'); payload=data.getvalue()
                         new=out.new_page(width=page.rect.width,height=page.rect.height); new.insert_image(new.rect,stream=payload)
-            out.save(str(dest),garbage=4,deflate=True)
+            _save_pdf(out,dest,garbage=4,deflate=True)
             with pdf.open(str(dest)) as check:
                 if check.is_repaired or check.page_count!=doc.page_count or any(p.get_text().strip() or len(p.get_images())!=1 for p in check): raise OutputError('Raster copy failed verification.')
         if operation=='pdf_compress' and dest.stat().st_size>=source.stat().st_size: raise OutputError('Rasterized PDF is not smaller; no output written. Try lower DPI or quality.')

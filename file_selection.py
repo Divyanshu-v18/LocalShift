@@ -3,6 +3,7 @@ from pathlib import Path
 import stat
 from .core.formats import available_targets, input_format, capabilities
 from .core.errors import InvalidInputError, CodecUnavailableError, UnsupportedFormatError, FileAccessError
+from .core import windows_paths
 
 
 def describe_files(files):
@@ -10,12 +11,15 @@ def describe_files(files):
         raise InvalidInputError('Drag local files, not links or text.')
     kinds = set()
     for path in map(Path, files):
-        try:
-            mode = path.lstat().st_mode
-        except OSError as exc:
-            raise FileAccessError(f'Cannot access {path.name}: {exc.strerror or str(exc)}') from exc
-        if not stat.S_ISREG(mode):
-            raise InvalidInputError('Choose regular files, not folders or symbolic links.')
+        if windows_paths.is_windows():
+            windows_paths.validate_path(path.absolute())
+        else:
+            try:
+                mode = path.lstat().st_mode
+            except OSError as exc:
+                raise FileAccessError(f'Cannot access {path.name}: {exc.strerror or str(exc)}') from exc
+            if not stat.S_ISREG(mode):
+                raise InvalidInputError('Choose regular files, not folders or symbolic links.')
         kind = input_format(path)
         if not capabilities()[kind].can_read:
             raise CodecUnavailableError(f'{kind} decoder is unavailable. Install the optional codec.')

@@ -195,24 +195,26 @@ def test_batch_failure_isolated_and_explicit_output(png,tmp_path):
 
 def test_current_batch_summary_by_source_path(png,tmp_path):
     from localshift_py.core.workspace_jobs import summarize_results,JobResult
+    from localshift_py.core.windows_paths import source_key
     sub=tmp_path/'sub'; sub.mkdir(); corrupt=sub/png.name; corrupt.write_bytes(b'bad')
     paths=(png,corrupt)
     results=run_jobs(paths,'JPG',Settings())
     status,errors,completed=summarize_results(paths,results)
-    assert status=='1 converted, 1 failed' and completed=={png}
+    assert status=='1 converted, 1 failed' and completed=={source_key(png)}
     assert len(errors)==1 and errors[0].startswith(corrupt.name+': ')
     assert summarize_results(paths,(JobResult('Workspace','startup failure',success=False),))[:2]==('0 converted, 2 failed',[f'{p.name}: startup failure' for p in paths])
     # Subsequent batch starts fresh; a report stays available as content, not history.
     report=run_jobs([png],'info',Settings())
-    assert summarize_results((png,),report,inspection=True)==('1 file inspected',[],{png})
+    assert summarize_results((png,),report,inspection=True)==('1 file inspected',[],{source_key(png)})
 
 
 def test_combined_and_merge_source_order_and_batch_attribution(png,pdf,tmp_path):
     from localshift_py.core.workspace_jobs import summarize_results
+    from localshift_py.core.windows_paths import source_key
     other=tmp_path/'other.png'; Image.new('RGB',(20,40),'blue').save(other)
     paths=(other,png)
     results=run_jobs(paths,'combined',Settings())
-    assert summarize_results(paths,results)==('2 files converted',[],set(paths))
+    assert summarize_results(paths,results)==('2 files converted',[],{source_key(p) for p in paths})
     with pymupdf.open(results[0].outputs[0]) as doc:
         assert len(doc)==2 and doc[0].rect.width==15 and doc[0].rect.height==30
     second=tmp_path/'second.pdf'
@@ -220,7 +222,7 @@ def test_combined_and_merge_source_order_and_batch_attribution(png,pdf,tmp_path)
         page=doc.new_page(); page.insert_text((20,30),'Before'); doc.save(second)
     paths=(second,pdf)
     results=run_jobs(paths,'merge',Settings())
-    assert summarize_results(paths,results)==('2 files converted',[],set(paths))
+    assert summarize_results(paths,results)==('2 files converted',[],{source_key(p) for p in paths})
     with pymupdf.open(results[0].outputs[0]) as doc:
         assert len(doc)==3 and 'Before' in doc[0].get_text() and 'First page' in doc[1].get_text()
     corrupt=tmp_path/'bad.pdf'; corrupt.write_bytes(b'bad')
