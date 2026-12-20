@@ -9,13 +9,14 @@ from PySide6.QtWidgets import (QWidget,QVBoxLayout,QHBoxLayout,QGridLayout,QLabe
 from ...core.workspace_jobs import operations,input_kind
 from ...core.formats import INPUT_EXTENSIONS
 from ...core.compress import QUALITY_FORMATS
+from ...core import windows_paths
 from .worker import WorkspaceWorker
 from .advanced_options import AdvancedOptions
 
 SINGLE_PDF = {'split'}
 from .preview import LivePreview
 from ...core.workspace_jobs import JobResult
-from ...core.errors import friendly_error
+from ...core.errors import ConversionError, friendly_error
 
 log = logging.getLogger(__name__)
 
@@ -34,12 +35,12 @@ def button(text, callback, primary=False):
 
 class DropArea(QFrame):
     received=Signal(object)
-    def __init__(self):
+    def __init__(self, picker_hint):
         super().__init__(); self.setProperty('drop',True); self.setAcceptDrops(True); self.setAccessibleName('File drop zone')
         layout=QVBoxLayout(self); layout.setContentsMargins(22,22,22,22); layout.setSpacing(6)
         self.prompt=label('Drop files here','section'); self.prompt.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(self.prompt)
-        hint=label('or choose files from your Mac','muted'); hint.setAlignment(Qt.AlignmentFlag.AlignCenter); layout.addWidget(hint)
+        hint=label(picker_hint,'muted'); hint.setAlignment(Qt.AlignmentFlag.AlignCenter); layout.addWidget(hint)
         self.pick=QPushButton('Choose files…'); self.pick.setProperty('primary',True); self.pick.setMinimumHeight(36); self.pick.setAccessibleName('Choose files')
         layout.addWidget(self.pick,alignment=Qt.AlignmentFlag.AlignHCenter)
     def _inspect_drop(self,event):
@@ -88,10 +89,15 @@ class DropArea(QFrame):
 
 class ToolPage(QWidget):
     busy_changed=Signal(bool)
-    def __init__(self,group,controller,pool,parent=None):
+    def __init__(self,group,controller,pool,parent=None,*,system_contrast=False):
         super().__init__(parent); self.group=group; self.controller=controller; self.pool=pool
+        self.system_contrast = system_contrast
         self.paths=[]; self.job=None; self.operation=None; self.active_sources=()
-        self.options=operations(group[0]); self.busy=False
+        self.options = tuple(
+            (key, title) for key, title in operations(group[0])
+            if key != 'ocr' or controller.adapter.supports_ocr
+        )
+        self.busy = False
         self.setObjectName('toolPage')
         outer=QVBoxLayout(self); outer.setContentsMargins(24,12,24,20); outer.setSpacing(10)
         self.body_scroll=QScrollArea(); self.body_scroll.setWidgetResizable(True)
@@ -119,18 +125,20 @@ class ToolPage(QWidget):
             grid.setColumnMinimumWidth(col,minimum); grid.setColumnStretch(col,1)
         self.input_note=label('','muted'); control_layout.addWidget(self.input_note)
         control_layout.addWidget(label('2. Choose your files','section'))
-        self.drop=DropArea(); self.drop.received.connect(self.add_files); self.drop.pick.clicked.connect(self.pick_files); control_layout.addWidget(self.drop)
+        self.drop=DropArea(controller.adapter.file_picker_hint); self.drop.received.connect(self.add_files); self.drop.pick.clicked.connect(self.pick_files); control_layout.addWidget(self.drop)
         row=QHBoxLayout(); self.count=label('FILES · 0','muted'); row.addWidget(self.count); row.addStretch()
         self.clear_button=button('Clear',self.clear_files); row.addWidget(self.clear_button); control_layout.addLayout(row)
         self.files=QListWidget(); self.files.setAccessibleName('Selected files'); self.files.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
         self.files.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         self.files.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         control_layout.addWidget(self.files)
-        self.selection_errors=QPlainTextEdit(); self.selection_errors.setReadOnly(True); self.selection_errors.setAccessibleName('File selection errors'); self.selection_errors.setMaximumHeight(58); self.selection_errors.setStyleSheet('color: #f0a19a;'); self.selection_errors.hide(); control_layout.addWidget(self.selection_errors)
+        self.selection_errors=QPlainTextEdit(); self.selection_errors.setReadOnly(True); self.selection_errors.setAccessibleName('File selection errors'); self.selection_errors.setMaximumHeight(58); self.selection_errors.hide(); control_layout.addWidget(self.selection_errors)
+        if not self.system_contrast:
+            self.selection_errors.setStyleSheet('color: #f0a19a;')
         control_layout.addWidget(label('3. Review options and save','section'))
         self.quality_row=QWidget(); q=QHBoxLayout(self.quality_row); q.setContentsMargins(0,0,0,0); q.addWidget(label('Quality'))
-        self.quality=QSlider(Qt.Orientation.Horizontal); self.quality.setRange(10,100); self.quality.setAccessibleName('Quality'); q.addWidget(self.quality,1)
-        self.quality_value=label('90%'); self.quality.valueChanged.connect(lambda v:self.quality_value.setText(f'{v}%')); q.addWidget(self.quality_value); control_layout.addWidget(self.quality_row)
+        self.quality=QSlider(Qt.Orientation.Horizontal); self.quality.setRange(1,100); self.quality.setAccessibleName('Quality'); q.addWidget(self.quality,1)
+        self.quality_value=label(f'{self.quality.value()}%'); self.quality.valueChanged.connect(lambda v:self.quality_value.setText(f'{v}%')); q.addWidget(self.quality_value); control_layout.addWidget(self.quality_row)
         self.dpi_row=QWidget(); d=QHBoxLayout(self.dpi_row); d.setContentsMargins(0,0,0,0); d.addWidget(label('Rendering DPI'))
         self.dpi=QComboBox(); self.dpi.setMinimumHeight(36); self.dpi.addItems(['72','96','120','150','180','240']); self.dpi.setCurrentText('120'); self.dpi.setAccessibleName('Rendering resolution'); d.addWidget(self.dpi); d.addStretch(); control_layout.addWidget(self.dpi_row)
         self.report_row=QWidget(); r=QHBoxLayout(self.report_row); r.setContentsMargins(0,0,0,0); r.addWidget(label('Report'))
@@ -147,17 +155,20 @@ class ToolPage(QWidget):
         self.folder_warning=label('','muted'); self.folder_warning.setAccessibleName('Save folder warning'); self.folder_warning.hide(); bar_layout.addWidget(self.folder_warning)
         self.status_row=QWidget(); status=QHBoxLayout(self.status_row); status.setContentsMargins(0,0,0,0); self.status_icon=label(''); status.addWidget(self.status_icon); self.notice=label(''); self.notice.setAccessibleName('Conversion status'); status.addWidget(self.notice,1)
         self.progress=QProgressBar(); self.progress.setAccessibleName('Conversion progress'); self.progress.setMinimumWidth(90); self.progress.hide(); status.addWidget(self.progress,1); self.status_row.hide(); bar_layout.addWidget(self.status_row)
-        self.errors=QPlainTextEdit(); self.errors.setAccessibleName('Conversion errors'); self.errors.setReadOnly(True); self.errors.setMaximumHeight(74); self.errors.hide(); self.errors.setStyleSheet('color: #f0a19a;'); bar_layout.addWidget(self.errors)
+        self.errors=QPlainTextEdit(); self.errors.setAccessibleName('Conversion errors'); self.errors.setReadOnly(True); self.errors.setMaximumHeight(74); self.errors.hide(); bar_layout.addWidget(self.errors)
+        if not self.system_contrast:
+            self.errors.setStyleSheet('color: #f0a19a;')
         bottom=QHBoxLayout(); bottom.addWidget(label('Original files are preserved','muted')); bottom.addStretch()
         self.run_button=button('Convert',self.run,True); bottom.addWidget(self.run_button); bar_layout.addLayout(bottom)
-        self.quality.setValue(max(10,controller.prefs.image_quality)); self.select_operation(self.options[0][0]); self.refresh_settings(); self.refresh_files()
+        self.select_operation(self.options[0][0]); self.refresh_settings(); self.refresh_files()
 
     def set_status(self,text,kind='neutral'):
         self.notice.setText(text)
         self.status_row.setVisible(bool(text) or not self.progress.isHidden())
         self.status_icon.setText({'success':'✓','error':'⚠','neutral':''}[kind])
-        color={'success':'#75c8b7','error':'#f0a19a','neutral':'#adb0b6'}[kind]
-        for widget in (self.status_icon,self.notice): widget.setStyleSheet(f'color: {color};')
+        if not self.system_contrast:
+            color={'success':'#75c8b7','error':'#f0a19a','neutral':'#adb0b6'}[kind]
+            for widget in (self.status_icon,self.notice): widget.setStyleSheet(f'color: {color};')
 
     def refresh_destination(self):
         warning=self.controller.prefs.output_folder_warning()
@@ -167,10 +178,10 @@ class ToolPage(QWidget):
     def refresh_settings(self):
         if not self.options: return
         self.refresh_destination()
-        self.quality.setValue(max(10,self.controller.prefs.image_quality))
+        self.quality.setValue(self.controller.prefs.image_quality)
 
     def select_operation(self,key):
-        if self.busy: return
+        if self.busy or key not in self.operation_buttons: return
         previous=self.operation; self.operation=key
         self.operation_buttons[key].setChecked(True)
         if previous and input_kind(previous)!=input_kind(key): self.clear_files()
@@ -183,7 +194,9 @@ class ToolPage(QWidget):
         self.dpi_row.setVisible(key in ('pdf:JPG','pdf:JPEG','pdf_compress','pdf_redact','clean_pdf'))
         self.report_row.setVisible(kind=='any')
         self.option_note.setText({'SVG':'Creates a self-contained SVG containing the original pixels, not editable vector paths.', 'combined':'Images become pages in the order they were added.', 'pdf:PNG':'Each page is saved as PNG, capped at 2400 px.'}.get(key,'Reports may contain private metadata. Exported files use your Settings output folder.' if kind=='any' else ''))
-        self.update_quality(); self.advanced.configure(key); self.preview.request()
+        self.update_quality()
+        self.advanced.configure(key, ocr_engine=self.controller.adapter.ocr_engine)
+        self.preview.request()
         self.update_action(); self.update_tab_order()
 
     def update_tab_order(self):
@@ -206,12 +219,17 @@ class ToolPage(QWidget):
         kind=input_kind(self.operation)
         ext=' '.join('*'+suffix for x,f in INPUT_EXTENSIONS.items() if f!='PDF' for suffix in (x,x.upper()))
         filters={'image':f'Images ({ext})','pdf':'PDF files (*.pdf *.PDF)','any':'All files (*)','either':f'Images and PDF ({ext} *.pdf *.PDF)'}[kind]
-        start_folder=self.controller.prefs.initial_input_folder()
+        try:
+            start_folder = self.controller.prefs.initial_input_folder()
+        except ValueError as exc:
+            self.selection_errors.setPlainText(str(exc)); self.selection_errors.show()
+            return
+        options = {'options': QFileDialog.Option.DontResolveSymlinks} if windows_paths.is_windows() else {}
         if self.operation in SINGLE_PDF:
-            file,_=QFileDialog.getOpenFileName(self,'Choose file',start_folder,filters)
+            file,_=QFileDialog.getOpenFileName(self,'Choose file',start_folder,filters,**options)
             if file: self.clear_files(); self.add_files((Path(file),))
         else:
-            files,_=QFileDialog.getOpenFileNames(self,'Choose files',start_folder,filters)
+            files,_=QFileDialog.getOpenFileNames(self,'Choose files',start_folder,filters,**options)
             if files: self.add_files(tuple(Path(p) for p in files))
 
     @Slot(object)
@@ -220,17 +238,27 @@ class ToolPage(QWidget):
             log.info('WORKSPACE_QUEUE result=rejected reason=busy'); return
         if paths is None: self.selection_errors.setPlainText('Choose local files, not remote URLs.'); self.selection_errors.show(); return
         errors=[]; kind=input_kind(self.operation)
+        seen = {windows_paths.selection_key(path) for path in self.paths}
         for p in paths:
             p=Path(p).absolute()
-            # Content, permissions and native locality are validated by the worker before reading.
+            if windows_paths.is_windows():
+                try:
+                    self.controller.adapter.validate_mounted_workspace_path(p)
+                except ConversionError as exc:
+                    errors.append(f'{p.name}: {exc}')
+                    log.info('WORKSPACE_QUEUE file=%r result=rejected reason=windows_path_policy', p.name)
+                    continue
+            # Content and permissions are checked again before processing.
             fmt=INPUT_EXTENSIONS.get(p.suffix.lower())
             if kind=='image' and (not fmt or fmt=='PDF') or kind=='pdf' and fmt!='PDF' or kind=='either' and not fmt:
                 errors.append(f'{p.name}: Choose a supported {kind.upper() if kind=="pdf" else kind} file.'); log.info('WORKSPACE_QUEUE file=%r result=rejected reason=unsupported_type',p.name); continue
-            if p in self.paths:
+            key = windows_paths.selection_key(p)
+            if key in seen:
                 log.info('WORKSPACE_QUEUE file=%r result=rejected reason=duplicate',p.name); continue
             if self.operation in SINGLE_PDF and self.paths:
                 errors.append(f'{p.name}: Choose one PDF at a time.'); log.info('WORKSPACE_QUEUE file=%r result=rejected reason=single_pdf_only',p.name); continue
             self.paths.append(p)
+            seen.add(key)
             log.info('WORKSPACE_QUEUE file=%r result=accepted reason=added_to_queue_pending_validation',p.name)
         self.selection_errors.setPlainText('\n'.join(errors)); self.selection_errors.setVisible(bool(errors)); self.refresh_files()
 
@@ -269,7 +297,8 @@ class ToolPage(QWidget):
         self.progress.setRange(0,0 if len(self.paths)==1 else len(self.paths)); self.progress.setValue(0); self.progress.show(); self.set_status('Processing locally…'); self.refresh_destination()
         settings=self.job_settings()
         self.active_sources=tuple(self.paths)
-        self.job=WorkspaceWorker(self.active_sources,self.operation,settings,('VIEW','TXT','PDF')[self.report.currentIndex()],self.controller.adapter.validate_mounted_workspace_path, options=self.advanced.values(), recognize=self.controller.adapter.recognize_text)
+        recognize = self.controller.adapter.recognize_text if self.controller.adapter.supports_ocr else None
+        self.job=WorkspaceWorker(self.active_sources,self.operation,settings,('VIEW','TXT','PDF')[self.report.currentIndex()],self.controller.adapter.validate_mounted_workspace_path, options=self.advanced.values(), recognize=recognize)
         self.advanced.clear_password()
         self.job.signals.progress.connect(self.progress.setValue,Qt.ConnectionType.QueuedConnection)
         self.job.signals.finished.connect(self.finished,Qt.ConnectionType.QueuedConnection)
@@ -280,23 +309,36 @@ class ToolPage(QWidget):
 
     @Slot(object)
     def finished(self,results):
+        if not self.busy:
+            return
         from ...core.workspace_jobs import summarize_results
         outputs=tuple(p for result in results for p in result.outputs)
         status, errors, completed = summarize_results(self.active_sources, results, inspection=self.operation in ('info','metadata') and self.report.currentIndex()==0)
         self.active_sources=()
-        self.paths=[p for p in self.paths if p not in completed]
+        self.paths=[p for p in self.paths if windows_paths.source_key(p) not in completed]
         self.job=None; self.busy=False; self.controls.setEnabled(True); self.progress.hide(); self.busy_changed.emit(False); self.refresh_files()
         self.refresh_destination(); self.set_status(status,'error' if errors else 'success'); self.errors.setPlainText('\n'.join(errors)); self.errors.setVisible(bool(errors))
         if self.operation in ('info','metadata') and self.report.currentIndex()==0:
             report='\n\n'.join(result.name+'\n'+result.text for result in results if result.success)
             self.inspection.setPlainText(report); self.inspection.setVisible(bool(report))
-        # Retain existing opt-in automatic Finder reveal; no per-file history/buttons.
-        if outputs and self.controller.prefs.reveal_in_finder: self.reveal(outputs)
-        if self.controller.prefs.notifications and outputs:
-            try: self.controller.adapter.notify('LocalShift — workspace complete',status)
-            except Exception: log.exception('Workspace notification failed')
+        adapter, prefs = self.controller.adapter, self.controller.prefs
+        if outputs and adapter.supports_desktop_integration and prefs.reveal_in_finder:
+            self.reveal(outputs)
+        report_errors = bool(errors) and adapter.workspace_error_notifications is True
+        if adapter.supports_desktop_integration and prefs.notifications and (outputs or report_errors):
+            title = 'LocalShift — workspace finished with errors' if report_errors else 'LocalShift — workspace complete'
+            message = f'{status}\n{errors[0]}' if report_errors else status
+            try:
+                adapter.notify(title, message)
+            except Exception:
+                log.exception('Workspace notification failed')
 
     def reveal(self,paths):
-        try: self.controller.adapter.reveal_in_finder(paths)
-        except Exception as exc:
-            log.exception('Cannot reveal output'); self.errors.setPlainText('\n'.join(filter(None,(self.errors.toPlainText(),'Cannot open the result in Finder. Check that the file still exists.')))); self.errors.show()
+        adapter = self.controller.adapter
+        try:
+            adapter.reveal_files(paths)
+        except Exception:
+            log.exception('Cannot reveal output')
+            message = f'Cannot open the result in {adapter.file_manager_name}. Check that the file still exists.'
+            self.errors.setPlainText('\n'.join(filter(None, (self.errors.toPlainText(), message))))
+            self.errors.show()

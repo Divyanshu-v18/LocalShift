@@ -16,6 +16,7 @@ import tempfile
 import warnings
 from io import BytesIO
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Callable
 
 from PIL import Image, ImageOps
@@ -25,7 +26,9 @@ from .errors import (CodecUnavailableError, ConversionError, CorruptFileError,
                      SafetyLimitError, UnsupportedFormatError)
 from .formats import (EXTENSIONS, PIL_FORMATS, capabilities, input_format,
                       normalize_format, targets_for_input, validate_image_format)
+from .pdf_runtime import require_pymupdf
 from .settings import Settings
+from . import windows_paths
 
 log = logging.getLogger(__name__)
 
@@ -41,26 +44,30 @@ def _reject_symlink_ancestors(target: Path, error_cls: type[ConversionError], me
             raise error_cls(message)
 
 
-def _input_path(path: str | Path, settings: Settings) -> Path:
+def _input_path(path: str | Path, settings: Settings, *, allow_empty=False) -> Path:
     """Reject links, directories, special files and excessive input size."""
     if isinstance(path, str) and "://" in path:
         raise InvalidInputError("Use a local filesystem path, not a URL.")
     source = Path(path).expanduser().absolute()
-    _reject_symlink_ancestors(source, InvalidInputError, "Choose a regular file without symbolic link parent folders.")
-    try:
-        info = source.lstat()
-    except FileNotFoundError as exc:
-        raise InvalidInputError("Input file does not exist.") from exc
-    except OSError as exc:
-        raise FileAccessError(f"Cannot access input: {exc}") from exc
-    if not stat.S_ISREG(info.st_mode):
-        raise InvalidInputError("Choose a regular file, not a folder or symbolic link.")
-    # macOS may report dataless files using SF_DATALESS, when available.
-    if getattr(info, "st_flags", 0) & getattr(stat, "SF_DATALESS", 0x40000000):
-        raise InvalidInputError("Download the cloud placeholder locally first.")
-    if info.st_size > settings.max_input_bytes:
+    if windows_paths.is_windows():
+        size = windows_paths.validate_path(source).size
+    else:
+        _reject_symlink_ancestors(source, InvalidInputError, "Choose a regular file without symbolic link parent folders.")
+        try:
+            info = source.lstat()
+        except FileNotFoundError as exc:
+            raise InvalidInputError("Input file does not exist.") from exc
+        except OSError as exc:
+            raise FileAccessError(f"Cannot access input: {exc}") from exc
+        if not stat.S_ISREG(info.st_mode):
+            raise InvalidInputError("Choose a regular file, not a folder or symbolic link.")
+        # macOS may report dataless files using SF_DATALESS, when available.
+        if getattr(info, "st_flags", 0) & getattr(stat, "SF_DATALESS", 0x40000000):
+            raise InvalidInputError("Download the cloud placeholder locally first.")
+        size = info.st_size
+    if size > settings.max_input_bytes:
         raise SafetyLimitError("Input exceeds the configured file-size limit.")
-    if not info.st_size:
+    if not size and not allow_empty:
         raise CorruptFileError("Input file is empty.")
     return source
 
@@ -70,6 +77,9 @@ def _destination(source: Path, out_dir: str | Path | None, settings: Settings) -
     if isinstance(selected, str) and "://" in selected:
         raise OutputError("Choose a local output directory, not a URL.")
     folder = Path(selected).expanduser().absolute() if selected is not None else source.parent
+    if windows_paths.is_windows():
+        windows_paths.validate_path(folder, directory=True, output=True)
+        return folder
     _reject_symlink_ancestors(folder, OutputError, "Output directory must not contain symbolic link parent folders.")
     try:
         if not stat.S_ISDIR(folder.lstat().st_mode):
@@ -157,8 +167,19 @@ def _write_svg(image: Image.Image, dest: Path) -> None:
         '</svg>', encoding="utf-8")
 
 
+def _save_pdf(document, dest, **options):
+    """Stream PDF output into the reserved scratch file.
+
+    MuPDF saves to a pathname by replacing it. A nameless file-like sink
+    keeps the scratch file's identity without buffering the PDF in memory.
+    """
+    with dest.open("r+b") as stream:
+        sink = SimpleNamespace(write=stream.write, seek=stream.seek, tell=stream.tell, truncate=stream.truncate)
+        document.save(sink, **options)
+
+
 def _write_pdf(image: Image.Image, dest: Path) -> None:
-    import pymupdf
+    pymupdf = require_pymupdf()
     # 96 pixels/inch nominal page sizing, with a PDF-safe maximum page dimension.
     scale = min(72 / 96, 14_400 / max(image.size))
     width, height = (max(1, dim * scale) for dim in image.size)
@@ -166,13 +187,20 @@ def _write_pdf(image: Image.Image, dest: Path) -> None:
         image.save(data, format="PNG")
         page = document.new_page(width=width, height=height)
         page.insert_image(page.rect, stream=data.getvalue())
-        document.save(str(dest), deflate=True)
+        _save_pdf(document, dest, deflate=True)
     with pymupdf.open(str(dest)) as check:
         if not check.is_pdf or check.page_count != 1 or not check[0].get_images():
             raise OutputError("PDF output failed integrity verification.")
 
 
-def _publish(folder: Path, stem: str, extension: str, writer: Callable[[Path], None]) -> Path:
+def _descriptor_identity(fd):
+    if os.name == 'nt':
+        return windows_paths.publication_identity(fd)
+    info = os.fstat(fd)
+    return (info.st_dev, info.st_ino) if info.st_ino else None
+
+
+def _publish(folder: Path, stem: str, extension: str, writer: Callable[[Path], None], *, published=None) -> Path:
     """Encode privately; copy only into a new, exclusively created file.
 
     O_EXCL arbitrates concurrent writers and never follows existing symlinks.
@@ -180,34 +208,62 @@ def _publish(folder: Path, stem: str, extension: str, writer: Callable[[Path], N
     file can be visible during copying; ordinary failures roll back our inode.
     """
     temporary = None
+    temporary_identity = None
     reserved = None
     identity = None
+    windows = windows_paths.is_windows()
     try:
-        fd, name = tempfile.mkstemp(prefix=".localshift-", suffix=extension, dir=folder)
-        temporary = Path(name)
-        os.close(fd)
-        writer(temporary)
-        with temporary.open("rb") as stream:
-            if not os.fstat(stream.fileno()).st_size:
+        if windows:
+            windows_paths.validate_path(folder, directory=True, output=True)
+            windows_paths.validate_output_name(folder, f"{stem}{extension}")
+            temporary, temporary_identity = windows_paths.create_output_staging(folder, extension)
+            windows_paths.validate_path(temporary)
+        else:
+            fd, name = tempfile.mkstemp(prefix=".localshift-", suffix=extension, dir=folder)
+            temporary = Path(name)
+            try:
+                temporary_identity = _descriptor_identity(fd)
+            finally:
+                os.close(fd)
+            writer(temporary)
+        # On Windows, FlushFileBuffers requires a handle opened for writing.
+        with temporary.open("r+b" if windows else "rb") as stream:
+            fd = stream.fileno()
+            if temporary_identity is not None:
+                observed = _descriptor_identity(fd)
+                if windows and observed is None:
+                    raise OutputError("Windows could not verify the staging file before encoding. Retry the conversion or choose another save drive.")
+                if observed != temporary_identity:
+                    raise OutputError("The temporary output changed during conversion. Retry the conversion.")
+            if windows:
+                # The CRT stream denies delete sharing while path-based encoders write.
+                writer(temporary)
+                windows_paths.validate_path(temporary)
+            if not os.fstat(fd).st_size:
                 raise OutputError("Encoder returned an empty output.")
-            os.fsync(stream.fileno())
+            os.fsync(fd)
             for number in range(1, 100_001):
                 suffix = "" if number == 1 else f" {number}"
-                candidate = folder / f"{stem}{suffix}{extension}"
+                name = f"{stem}{suffix}{extension}"
+                if windows:
+                    windows_paths.validate_output_name(folder, name)
+                candidate = folder / name
                 try:
-                    fd = os.open(candidate, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                    access = os.O_RDWR if windows else os.O_WRONLY
+                    fd = os.open(candidate, access | os.O_CREAT | os.O_EXCL, 0o600)
                 except FileExistsError:
                     continue
                 reserved = candidate
                 try:
-                    info = os.fstat(fd)
-                    identity = (info.st_dev, info.st_ino)
+                    identity = _descriptor_identity(fd)
                     with os.fdopen(fd, "wb", closefd=False) as output:
                         shutil.copyfileobj(stream, output, length=1024 * 1024)
                         output.flush()
                         os.fsync(output.fileno())
                 finally:
                     os.close(fd)
+                if published is not None:
+                    published.append((candidate, identity))
                 reserved = None
                 return candidate
         raise OutputError("Too many filename collisions in the output directory.")
@@ -215,6 +271,12 @@ def _publish(folder: Path, stem: str, extension: str, writer: Callable[[Path], N
         raise
     except OSError as exc:
         log.exception("Output publication failed")
+        if windows and (getattr(exc, 'winerror', None) == 206 or exc.errno == errno.ENAMETOOLONG):
+            raise OutputError("The Windows output path is too long. Choose a shorter save folder or filename.") from exc
+        if windows and getattr(exc, 'winerror', None) == 123:
+            raise OutputError("Windows rejected the output name. Choose a different save folder or filename.") from exc
+        if windows and windows_paths.is_sharing_violation(exc):
+            raise FileAccessError("The output file or folder is in use. Close any apps using it and retry.") from exc
         if exc.errno in (errno.EACCES, errno.EPERM, errno.EROFS):
             raise FileAccessError("Cannot save to this folder. Choose a writable folder in Settings and try again.") from exc
         if exc.errno == errno.ENOSPC:
@@ -224,24 +286,29 @@ def _publish(folder: Path, stem: str, extension: str, writer: Callable[[Path], N
         log.exception("Conversion encoder failed")
         raise OutputError("Could not create the output. Check the input and try again.") from exc
     finally:
-        if reserved is not None and identity is not None:
+        if reserved is not None:
             _rollback([(reserved, identity)])
         if temporary is not None:
-            try:
-                temporary.unlink(missing_ok=True)
-            except OSError:
-                log.warning("Could not remove temporary conversion file", exc_info=True)
+            _rollback([(temporary, temporary_identity)])
 
 
-def _rollback(paths: list[tuple[Path, tuple[int, int]]]) -> None:
+def _rollback(paths) -> None:
     """Remove only our own outputs if a multi-page conversion fails."""
     for path, identity in paths:
+        if identity is None:
+            log.warning("Could not verify ownership of %s for cleanup", path.name)
+            continue
         try:
-            info = path.lstat()
-            if (info.st_dev, info.st_ino) == identity:
-                path.unlink()
-        except OSError:
-            log.warning("Could not roll back output %s", path.name, exc_info=True)
+            if os.name == 'nt':
+                windows_paths.remove_owned_output(path, identity)
+            else:
+                info = path.lstat()
+                if (info.st_dev, info.st_ino) == identity:
+                    path.unlink()
+        except FileNotFoundError:
+            pass
+        except (ConversionError, OSError):
+            log.warning("Could not roll back output %s", path if os.name == 'nt' else path.name, exc_info=True)
 
 
 _INVALID_PDF_DIM_MSG = (
@@ -324,8 +391,8 @@ def _preflight_pdf_page(page, matrix, settings: Settings) -> int:
 
 
 def _pdf_to_images(source: Path, target: str, folder: Path, settings: Settings) -> list[Path]:
-    import pymupdf
-    outputs: list[tuple[Path, tuple[int, int]]] = []
+    pymupdf = require_pymupdf()
+    outputs = []
     try:
         with pymupdf.open(str(source)) as doc:
             if not doc.is_pdf or doc.is_repaired:
@@ -348,10 +415,8 @@ def _pdf_to_images(source: Path, target: str, folder: Path, settings: Settings) 
                 _pixel_limit(pixmap.width, pixmap.height, settings)
                 with Image.frombytes("RGB", (pixmap.width, pixmap.height), pixmap.samples) as image:
                     stem = source.stem if doc.page_count == 1 else f"{source.stem} page {index}"
-                    path = _publish(folder, stem, EXTENSIONS[target],
-                                    lambda dest: _write_image(image, target, dest, settings))
-                    info = path.lstat()
-                    outputs.append((path, (info.st_dev, info.st_ino)))
+                    _publish(folder, stem, EXTENSIONS[target],
+                             lambda dest: _write_image(image, target, dest, settings), published=outputs)
         return [path for path, _ in outputs]
     except BaseException as exc:
         _rollback(outputs)
@@ -373,6 +438,8 @@ def convert(path: str | Path, target_format: str, out_dir: str | Path | None = N
     source = _input_path(path, settings)
     target = normalize_format(target_format)
     source_format = input_format(source)
+    if source_format == "PDF" or target == "PDF":
+        require_pymupdf()
     caps = capabilities()
     if not caps[source_format].can_read:
         raise CodecUnavailableError(f"{source_format} decoder unavailable: {caps[source_format].detail}")

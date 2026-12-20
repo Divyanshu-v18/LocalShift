@@ -10,13 +10,19 @@ from PySide6.QtCore import Qt,QMimeData,QUrl,QPointF
 from PySide6.QtGui import QDropEvent
 from PySide6.QtTest import QTest
 from localshift_py.application import Application
+from localshift_py.platform.base import Platform
 from localshift_py.preferences import Preferences
 from localshift_py.ui.workspace.cards import ToolCard
+from localshift_py.ui.workspace import window as workspace_window
 
 @pytest.fixture
 def controller(tmp_path):
     app=QApplication.instance() or QApplication([]); app.setQuitOnLastWindowClosed(False)
-    adapter=Mock(); c=Application(app,adapter,prefs=Preferences(),preference_path=tmp_path/'prefs.json')
+    adapter=Mock(file_picker_hint=Platform.file_picker_hint,
+                 file_manager_name=Platform.file_manager_name,
+                 folder_privacy_note=Platform.folder_privacy_note,
+                 ocr_engine=Platform.ocr_engine)
+    c=Application(app,adapter,prefs=Preferences(),preference_path=tmp_path/'prefs.json')
     c.open_workspace(); yield c
     c.shutdown(); c.deleteLater(); app.processEvents()
 
@@ -27,6 +33,106 @@ def test_workspace_navigation_and_settings(controller):
     controller.edit_settings=Mock(); w.settings.click(); controller.edit_settings.assert_called_once()
     w.home(); controller.open_workspace(); assert controller.workspace is w
     controller.adapter.activate_workspace.assert_called()
+
+
+def test_windows_picker_and_drop_apply_the_same_queue_and_preview_policy(controller, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QFileDialog
+    from localshift_py.core import windows_paths
+    from localshift_py.core.errors import InvalidInputError
+    from localshift_py.ui.workspace.preview import PreviewTask
+
+    c = controller
+    c.workspace.open_group('protect')
+    page = c.workspace.current
+    page.select_operation('image_redact')
+    local, placeholder = (tmp_path / name for name in ('local.png', 'cloud.png'))
+
+    def validate(path):
+        if path == placeholder:
+            raise InvalidInputError('Download the cloud file first.')
+
+    monkeypatch.setattr(windows_paths, 'is_windows', lambda: True)
+    monkeypatch.setattr(windows_paths, 'validate_path', validate)
+    monkeypatch.setattr(windows_paths, '_file_id', lambda path: None)
+    monkeypatch.setattr(c.adapter, 'validate_mounted_workspace_path', validate)
+    picker = Mock(return_value=([str(placeholder), str(local)], ''))
+    monkeypatch.setattr(QFileDialog, 'getOpenFileNames', picker)
+    page.pick_files()
+    assert picker.call_args.kwargs['options'] == QFileDialog.Option.DontResolveSymlinks
+    assert page.paths == [local]
+    assert 'Download the cloud file first' in page.selection_errors.toPlainText()
+
+    page.clear_files()
+    mime = QMimeData()
+    mime.setUrls([QUrl.fromLocalFile(str(placeholder)), QUrl.fromLocalFile(str(local))])
+    drop = QDropEvent(QPointF(4,4),Qt.DropAction.CopyAction,mime,Qt.MouseButton.LeftButton,Qt.KeyboardModifier.NoModifier)
+    page.drop.dropEvent(drop)
+    assert page.paths == [local]
+    assert 'Download the cloud file first' in page.selection_errors.toPlainText()
+
+    # A file that becomes a placeholder after selection is rejected before preview decoding.
+    cache = Mock()
+    task = PreviewTask(1, cache, placeholder, 'image_redact', {}, page.job_settings(), validate)
+    finished = Mock()
+    task.signals.finished.connect(finished)
+    task.run()
+    cache.render.assert_not_called()
+    finished.assert_called_once_with(1, None, 'Download the cloud file first.')
+
+
+def test_windows_geometry_roundtrip(controller, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QWidget
+    from localshift_py import storage_paths
+
+    controller.preference_path = None
+    monkeypatch.setattr(storage_paths.platform, 'system', lambda: 'Windows')
+    monkeypatch.setenv('LOCALAPPDATA', str(tmp_path / 'LocalAppData'))
+    original = workspace_window.WorkspaceWindow(controller)
+    original.resize(970, 670)
+    original.move(45, 50)
+    original.persist_geometry()
+
+    ini = tmp_path / 'LocalAppData' / 'LocalShift' / 'workspace-window.ini'
+    assert ini.is_file()
+    assert original.geometry_settings.value('geometry') == original.saveGeometry()
+    # Qt can constrain the restored rectangle to the available screen.
+    expected = QWidget()
+    expected.setMinimumSize(original.minimumSize())
+    assert expected.restoreGeometry(original.saveGeometry())
+    restored = workspace_window.WorkspaceWindow(controller)
+    assert restored.geometry() == expected.geometry()
+
+
+def test_workspace_opens_when_geometry_directory_is_blocked(controller, tmp_path, caplog):
+    blocked = tmp_path / 'blocked'
+    blocked.write_text('existing file', encoding='utf-8')
+    controller.preference_path = blocked / 'settings.json'
+    window = workspace_window.WorkspaceWindow(controller)
+    window.show()
+    assert window.isVisible()
+    window.close()
+    assert blocked.read_text(encoding='utf-8') == 'existing file'
+    assert 'Cannot prepare Workspace geometry directory' in caplog.text
+
+    blocked.unlink()
+    window.persist_geometry()
+    assert (blocked / 'workspace-window.ini').is_file()
+
+
+def test_workspace_logs_qsettings_errors(controller, monkeypatch, caplog):
+    qt_settings = workspace_window.QSettings
+    store = Mock()
+    store.status.return_value = qt_settings.Status.FormatError
+    settings = Mock(return_value=store, Format=qt_settings.Format, Status=qt_settings.Status)
+    monkeypatch.setattr(workspace_window, 'QSettings', settings)
+    window = workspace_window.WorkspaceWindow(controller)
+    assert 'Cannot read Workspace geometry' in caplog.text and 'FormatError' in caplog.text
+
+    store.status.return_value = qt_settings.Status.AccessError
+    window.persist_geometry()
+    store.sync.assert_called_once()
+    store.setValue.assert_called_once()
+    assert 'Cannot save Workspace geometry' in caplog.text and 'AccessError' in caplog.text
 
 def test_workspace_drop_worker_and_clear_success(controller,tmp_path):
     w=controller.workspace; w.open_group('convert'); page=w.current
@@ -112,6 +218,55 @@ def test_compression_quality_controls(controller,tmp_path):
     page.add_files((tmp_path/'b.heif',)); assert not page.quality_row.isHidden()
     page.select_operation('target'); assert page.quality_row.isHidden()
     page.select_operation('pdf_compress'); assert not page.quality_row.isHidden()
+
+
+@pytest.mark.parametrize('quality', [*range(1, 11), 100])
+def test_workspace_initializes_from_saved_quality(controller, quality):
+    path = controller.preference_path
+    Preferences(image_quality=quality).save(path)
+    saved = path.read_bytes()
+    controller.prefs = Preferences.load(path)
+    controller.workspace.open_group('convert')
+    page = controller.workspace.current
+    assert (page.quality.minimum(), page.quality.maximum()) == (1, 100)
+    assert page.quality.value() == page.job_settings().image_quality == quality
+    assert page.quality_value.text() == f'{quality}%'
+    assert path.read_bytes() == saved
+
+
+def test_workspace_quality_reaches_conversion_and_compression_workers(controller, tmp_path, monkeypatch):
+    from localshift_py.core import workspace_jobs
+
+    path = controller.preference_path
+    controller.prefs = Preferences(image_quality=3, notifications=False)
+    controller.prefs.save(path)
+    saved = path.read_bytes()
+    source = tmp_path / 'photo.jpg'
+    with Image.effect_noise((80, 80), 70).convert('RGB') as photo:
+        photo.save(source, quality=100)
+
+    for group, operation, function, quality in (
+        ('convert', 'JPG', 'convert_image', 3),
+        ('compress', 'compress_image', 'compress_image', 8),
+    ):
+        spy = Mock(wraps=getattr(workspace_jobs, function))
+        monkeypatch.setattr(workspace_jobs, function, spy)
+        controller.workspace.open_group(group)
+        page = controller.workspace.current
+        page.select_operation(operation)
+        page.quality.setValue(quality)
+        page.add_files((source,))
+        page.run_button.click()
+        wait_for_job(page)
+        assert page.notice.text() == '1 file converted'
+        spy.assert_called_once()
+        setting_index = 2 if function == 'convert_image' else 1
+        assert spy.call_args.args[setting_index].image_quality == quality
+
+    assert (tmp_path / 'photo-converted.jpg').is_file()
+    assert (tmp_path / 'photo-compressed.jpg').is_file()
+    assert path.read_bytes() == saved
+    assert Preferences.load(path).image_quality == 3
 
 
 def test_file_information_current_report_not_history(controller,tmp_path):

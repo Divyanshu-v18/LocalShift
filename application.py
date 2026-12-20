@@ -14,12 +14,13 @@ from .drag_session import DragSession, State
 from .wheel_trigger import WheelTrigger
 from .file_selection import describe_files
 from .positioning import clamp_wheel
-from .preferences import Preferences, validate_output_folder, validate_input_folder
+from .preferences import Preferences, folder_available, picker_start_folder, validate_output_folder, validate_input_folder
 from .presentation import tray_actions, present_result
 from .ui.radial_menu import RadialMenu
 from .ui.worker import ConversionWorker, BatchResult
 from .ui import theme
 from .main import log_path
+from .storage_paths import is_windows
 
 log = logging.getLogger(__name__)
 
@@ -31,12 +32,14 @@ class Application(QObject):
         self.preference_path = preference_path
         self.prefs = prefs if prefs is not None else Preferences.load(preference_path)
         self.session = DragSession()
-        self.wheel = RadialMenu(require_candidate=True)
-        self.wheel.conversion_requested.connect(self._drop)
-        self.wheel.drag_cancelled.connect(self._cancel)
-        self.wheel.dismissed.connect(self._hide)
-        self.wheel.status_changed.connect(self._status)
-        self.wheel.opacity_changed.connect(self._blur_opacity)
+        self.wheel = None
+        if adapter.supports_drag_wheel:
+            self.wheel = RadialMenu(require_candidate=True)
+            self.wheel.conversion_requested.connect(self._drop)
+            self.wheel.drag_cancelled.connect(self._cancel)
+            self.wheel.dismissed.connect(self._hide)
+            self.wheel.status_changed.connect(self._status)
+            self.wheel.opacity_changed.connect(self._blur_opacity)
         self.pool = QThreadPool(self)
         self.pool.setMaxThreadCount(1)
         self.job = None
@@ -46,6 +49,7 @@ class Application(QObject):
         self._dialog_open = False
         self._closed = False
         self.workspace = None
+        self.workspace_only = False
         self._release_timer = QTimer(self)
         self._release_timer.setSingleShot(True)
         self._release_timer.timeout.connect(self._release_expired)
@@ -58,10 +62,16 @@ class Application(QObject):
     def start(self):
         caps = capabilities()  # Warm cache, no encoder probe in drag events.
         log.info('Available encoders: %s', ', '.join(k for k,v in caps.items() if v.can_write))
-        self._refresh_tray()
-        if self.prefs.wheel_enabled or self.diagnose:
+        if self._refresh_tray() is False:
+            self.workspace_only = True
+            log.info('System tray unavailable; opening Workspace')
+            self.open_workspace()
+        wheel_enabled = self.adapter.supports_drag_wheel and self.prefs.wheel_enabled
+        if self.adapter.supports_drag_wheel and (wheel_enabled or self.diagnose):
             self._start_watcher()
-        log.info('state IDLE; drag wheel enabled=%s', self.prefs.wheel_enabled)
+        elif self.diagnose:
+            log.info('Global drag diagnostics are unavailable on this platform')
+        log.info('state IDLE; drag wheel enabled=%s', wheel_enabled)
 
     def _start_watcher(self):
         try:
@@ -79,11 +89,12 @@ class Application(QObject):
                      'settings': self.edit_settings, 'log': self.open_log, 'quit': self.quit,
                      'workspace': self.open_workspace}
         from .platform.base import TrayAction
-        actions = tray_actions(self.prefs, callbacks)
+        actions = tray_actions(self.prefs, callbacks, drag_wheel=self.adapter.supports_drag_wheel,
+                               open_log=self.adapter.tray_log_action is True)
         # Status is visible even when native notifications are disabled or denied.
         actions = (TrayAction(self._last_status[:180], lambda: None, enabled=False), *actions)
         try:
-            self.adapter.add_tray(actions)
+            return self.adapter.add_tray(actions)
         except Exception:
             log.exception('Tray refresh failed')
             raise
@@ -91,6 +102,8 @@ class Application(QObject):
     def _status(self, message):
         self._last_status = message
         log.info('status: %s', message)
+        if self.workspace_only or self._closed:
+            return
         try:
             self._refresh_tray()
         except Exception:
@@ -103,7 +116,7 @@ class Application(QObject):
         log.debug('accessibility motion=%s transparency=%s contrast=%s', motion, a.reduce_transparency, a.increase_contrast)
 
     def _candidate(self, press_id, paths):
-        if not self.prefs.wheel_enabled or self._quitting or self._closed or self._dialog_open or self.session.state is not State.IDLE:
+        if not self.adapter.supports_drag_wheel or not self.prefs.wheel_enabled or self._quitting or self._closed or self._dialog_open or self.session.state is not State.IDLE:
             return
         candidate = self._trigger.offer(press_id, paths, self.prefs.wheel_trigger,
                                         self.adapter.current_modifier_flags)
@@ -287,7 +300,8 @@ class Application(QObject):
         old, self.prefs = self.prefs, new
         if old.wheel_trigger != new.wheel_trigger:
             self._clear_trigger()
-        if old.wheel_enabled != new.wheel_enabled or old.polling_fallback != new.polling_fallback:
+        if self.adapter.supports_drag_wheel and (
+                old.wheel_enabled != new.wheel_enabled or old.polling_fallback != new.polling_fallback):
             self._cancel()
             self.adapter.stop_watcher()
             if new.wheel_enabled or self.diagnose:
@@ -300,11 +314,22 @@ class Application(QObject):
     def toggle(self):
         self._save(self.prefs.updated(wheel_enabled=not self.prefs.wheel_enabled))
 
+    def _pick_folder(self, parent, title, start):
+        if is_windows():
+            try:
+                start = picker_start_folder(start)
+            except ValueError as exc:
+                QMessageBox.warning(parent, title, str(exc))
+                return ''
+            return QFileDialog.getExistingDirectory(
+                parent, title, start, QFileDialog.Option.ShowDirsOnly | QFileDialog.Option.DontResolveSymlinks)
+        return QFileDialog.getExistingDirectory(parent, title, start or str(Path.home()))
+
     def choose_folder(self):
         self._cancel()
         self._dialog_open = True
         try:
-            folder = QFileDialog.getExistingDirectory(None, 'LocalShift output folder', self.prefs.output_folder or str(Path.home()))
+            folder = self._pick_folder(None, 'LocalShift output folder', self.prefs.output_folder)
             if folder:
                 try: folder = validate_output_folder(folder)
                 except ValueError as exc:
@@ -324,23 +349,32 @@ class Application(QObject):
             quality = QSpinBox(); quality.setRange(1,100); quality.setValue(self.prefs.image_quality)
             layout.addRow('Image quality', quality)
             controls = {}
-            for key,label in (('wheel_enabled','Enable drag wheel'), ('reveal_in_finder','Reveal in Finder'),
-                              ('notifications','Completion notifications'), ('polling_fallback','Mouse polling fallback')):
+            file_manager = self.adapter.file_manager_name
+            checkbox_rows = (
+                ('wheel_enabled', 'Enable drag wheel', self.adapter.supports_drag_wheel),
+                ('reveal_in_finder', f'Reveal in {file_manager}', self.adapter.supports_desktop_integration),
+                ('notifications', 'Completion notifications', self.adapter.supports_desktop_integration),
+                ('polling_fallback', 'Mouse polling fallback', self.adapter.supports_drag_wheel),
+            )
+            for key, label, supported in checkbox_rows:
+                if not supported:
+                    continue
                 control = QCheckBox(); control.setChecked(getattr(self.prefs,key)); controls[key] = control
                 layout.addRow(label,control)
-            trigger_box = QWidget(); trigger_layout = QVBoxLayout(trigger_box)
-            trigger_layout.setContentsMargins(0,0,0,0)
-            trigger_choices = QButtonGroup(trigger_box)
             trigger_buttons = {}
-            for value, title in (
-                ('shift', 'Hold Shift while dragging (recommended)'),
-                ('option', 'Hold Option while dragging'),
-                ('always', 'Always show when I drag files'),
-            ):
-                control = QRadioButton(title); trigger_choices.addButton(control)
-                control.setChecked(value == self.prefs.wheel_trigger)
-                trigger_buttons[value] = control; trigger_layout.addWidget(control)
-            layout.addRow('Drag wheel', trigger_box)
+            if self.adapter.supports_drag_wheel:
+                trigger_box = QWidget(); trigger_layout = QVBoxLayout(trigger_box)
+                trigger_layout.setContentsMargins(0,0,0,0)
+                trigger_choices = QButtonGroup(trigger_box)
+                for value, title in (
+                    ('shift', 'Hold Shift while dragging (recommended)'),
+                    ('option', 'Hold Option while dragging'),
+                    ('always', 'Always show when I drag files'),
+                ):
+                    control = QRadioButton(title); trigger_choices.addButton(control)
+                    control.setChecked(value == self.prefs.wheel_trigger)
+                    trigger_buttons[value] = control; trigger_layout.addWidget(control)
+                layout.addRow('Drag wheel', trigger_box)
             location = QWidget(); location_layout = QVBoxLayout(location)
             location_layout.setContentsMargins(0,0,0,0)
             beside = QRadioButton('Beside the original file')
@@ -356,10 +390,11 @@ class Application(QObject):
             warning = self.prefs.output_folder_warning()
             if warning:
                 note = QLabel(warning); note.setWordWrap(True); location_layout.addWidget(note)
-            row = QHBoxLayout(); pick = QPushButton('Choose folder…'); show = QPushButton('Show in Finder')
+            row = QHBoxLayout(); pick = QPushButton('Choose folder…'); show = QPushButton(f'Show in {file_manager}')
             row.addWidget(pick); row.addWidget(show); location_layout.addLayout(row)
+            show.setVisible(bool(self.adapter.supports_desktop_integration))
             def choose():
-                folder = QFileDialog.getExistingDirectory(dialog, 'LocalShift output folder', chosen[0] or str(Path.home()))
+                folder = self._pick_folder(dialog, 'LocalShift output folder', chosen[0])
                 if folder:
                     try: chosen[0] = validate_output_folder(folder)
                     except ValueError as exc:
@@ -367,15 +402,15 @@ class Application(QObject):
                     path_label.setText(chosen[0]); custom.setChecked(True); show.setEnabled(True)
             def reveal_folder():
                 try:
-                    if not chosen[0] or not Path(chosen[0]).is_dir():
+                    if not folder_available(chosen[0]):
                         raise ValueError('Folder unavailable')
                     self.adapter.open_file(Path(chosen[0]))
                 except Exception:
                     log.exception('Could not open output folder')
                     QMessageBox.warning(dialog, 'Save location', 'The folder could not be opened. Check that it still exists.')
             pick.clicked.connect(choose); show.clicked.connect(reveal_folder)
-            show.setEnabled(bool(chosen[0] and Path(chosen[0]).is_dir()))
-            privacy = QLabel('Synced folders and mounted drives are handled by macOS. LocalShift does not upload files itself.'); privacy.setWordWrap(True); location_layout.addWidget(privacy)
+            show.setEnabled(folder_available(chosen[0]))
+            privacy = QLabel(self.adapter.folder_privacy_note); privacy.setWordWrap(True); location_layout.addWidget(privacy)
             layout.addRow('Save location', location)
 
             input_location = QWidget(); input_layout = QVBoxLayout(input_location)
@@ -392,17 +427,20 @@ class Application(QObject):
             input_path.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
             input_layout.addWidget(input_path)
             input_row = QHBoxLayout()
-            input_pick = QPushButton('Choose folder…'); input_show = QPushButton('Show in Finder')
-            input_pick.setAccessibleName('Choose input folder'); input_show.setAccessibleName('Show input folder in Finder')
+            input_pick = QPushButton('Choose folder…'); input_show = QPushButton(f'Show in {file_manager}')
+            input_pick.setAccessibleName('Choose input folder'); input_show.setAccessibleName(f'Show input folder in {file_manager}')
             input_row.addWidget(input_pick); input_row.addWidget(input_show); input_layout.addLayout(input_row)
+            input_show.setVisible(bool(self.adapter.supports_desktop_integration))
 
             def choose_input():
-                start = input_chosen[0] or str(Path.home())
-                if not Path(start).expanduser().is_dir(): start = str(Path.home())
-                selected = QFileDialog.getExistingDirectory(dialog, 'LocalShift input folder', start)
+                start = input_chosen[0]
+                if not is_windows() and not folder_available(start): start = str(Path.home())
+                selected = self._pick_folder(dialog, 'LocalShift input folder', start)
                 if selected:
                     try: input_chosen[0] = validate_input_folder(selected)
-                    except (OSError, ValueError):
+                    except ValueError as exc:
+                        QMessageBox.warning(dialog, 'Input location', str(exc)); return
+                    except OSError:
                         QMessageBox.warning(dialog, 'Input location', 'Choose an existing folder that you can read.'); return
                     input_path.setText(input_chosen[0]); custom_input.setChecked(True); input_show.setEnabled(True)
 
@@ -415,11 +453,12 @@ class Application(QObject):
                     QMessageBox.warning(dialog, 'Input location', 'The folder could not be opened. Check that it still exists.')
 
             input_pick.clicked.connect(choose_input); input_show.clicked.connect(reveal_input)
-            input_show.setEnabled(bool(input_chosen[0] and Path(input_chosen[0]).expanduser().is_dir()))
+            input_show.setEnabled(folder_available(input_chosen[0]))
             layout.addRow('Input location', input_location)
-            motion = QComboBox(); motion.addItems(['Follow macOS','Reduce motion','Allow motion'])
-            motion.setCurrentIndex((None, True, False).index(self.prefs.reduce_motion_override))
-            layout.addRow('Animation', motion)
+            if self.adapter.supports_drag_wheel:
+                motion = QComboBox(); motion.addItems(['Follow macOS','Reduce motion','Allow motion'])
+                motion.setCurrentIndex((None, True, False).index(self.prefs.reduce_motion_override))
+                layout.addRow('Animation', motion)
             licences = QWidget(); licence_layout = QVBoxLayout(licences)
             licence_layout.setContentsMargins(0, 0, 0, 0)
             licence_note = QLabel('LocalShift 0.5.0 · GNU Affero General Public License v3.0.\n'
@@ -477,9 +516,11 @@ class Application(QObject):
                     except (OSError, ValueError):
                         QMessageBox.warning(dialog, 'Input location', 'Choose an existing folder that you can read.'); return
                 changes = {k: v.isChecked() for k,v in controls.items()}
-                changes['wheel_trigger'] = next(k for k,v in trigger_buttons.items() if v.isChecked())
+                if self.adapter.supports_drag_wheel:
+                    changes['wheel_trigger'] = next(k for k,v in trigger_buttons.items() if v.isChecked())
+                    changes['reduce_motion_override'] = (None, True, False)[motion.currentIndex()]
                 if self._save(self.prefs.updated(**changes, image_quality=quality.value(),
-                    reduce_motion_override=(None,True,False)[motion.currentIndex()], output_folder=folder, input_folder=input_folder)):
+                    output_folder=folder, input_folder=input_folder)):
                     dialog.accept()
                 else:
                     QMessageBox.warning(dialog, 'LocalShift Settings', self._last_status)
@@ -489,7 +530,7 @@ class Application(QObject):
             self._dialog_open = False
 
     def open_workspace(self):
-        """Only an explicit tray action opens and activates the workspace."""
+        """Open from the tray or at startup when the tray is unavailable."""
         if self._quitting:
             return
         from .ui.workspace.window import WorkspaceWindow
@@ -498,7 +539,10 @@ class Application(QObject):
         if self.workspace.current:
             self.workspace.current.refresh_settings()
         self.workspace.showNormal()
-        self.adapter.activate_workspace()
+        try:
+            self.adapter.activate_workspace()
+        except Exception:
+            log.warning('Native Workspace activation failed; requesting focus through Qt', exc_info=True)
         self.workspace.raise_()
         self.workspace.activateWindow()
 
@@ -509,13 +553,17 @@ class Application(QObject):
             self._status(f'Cannot open log: {exc}')
 
     def quit(self):
-        self._quitting = True
-        self._cancel()
-        self.adapter.stop_watcher()
-        if self.job is None:
-            self.app.quit()
-        else:
+        if self._closed:
+            return
+        if not self._quitting:
+            self._quitting = True
+            self._cancel()
+            self.adapter.stop_watcher()
+        page = self.workspace.current if self.workspace is not None else None
+        if self.job is not None or (self.adapter.workspace_quit_action is True and page is not None and page.busy):
             self._status('Finishing current conversion before quitting.')
+            return
+        self.app.quit()
 
     def shutdown(self):
         if self._closed:
@@ -524,7 +572,8 @@ class Application(QObject):
         self._clear_trigger()
         self._clear_release()
         self.adapter.stop()
-        self.wheel.hide()
+        if self.wheel is not None:
+            self.wheel.hide()
         self.pool.waitForDone()
         if self.workspace is not None:
             self.workspace.shutdown()

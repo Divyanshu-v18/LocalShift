@@ -9,6 +9,7 @@ from .pdf_tools import open_pdf
 from .pdf_advanced import raster_page,subset
 from .errors import InvalidInputError
 from .settings import Settings
+from .windows_paths import source_key
 
 
 def png(image):
@@ -23,7 +24,7 @@ class PreviewCache:
         self.image=None; self.key=None
     def load(self,path,settings):
         source=_input_path(path,settings); stat=source.stat()
-        key=(source,stat.st_dev,stat.st_ino,stat.st_size,stat.st_mtime_ns,settings.max_image_pixels)
+        key=(source_key(source),stat.st_dev,stat.st_ino,stat.st_size,stat.st_mtime_ns,settings.max_image_pixels)
         if key!=self.key:
             self.clear(); self.image=read_edit_image(source,settings); self.size=self.image.size; self.key=key
         return self.image.copy()

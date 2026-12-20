@@ -1,0 +1,3 @@
+# Install in a fresh native Windows x64 CPython 3.12 environment.
+-r ../../requirements.txt
+PyInstaller>=6.14,<7; sys_platform == 'win32'
