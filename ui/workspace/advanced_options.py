@@ -8,7 +8,7 @@ class AdvancedOptions(QWidget):
     def __init__(self,parent=None):
         super().__init__(parent); self.form=QFormLayout(self); self.form.setContentsMargins(0,0,0,0); self.form.setSpacing(8); self.form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows); self.fields={}; self.rectangle_sliders={}
 
-    def configure(self,operation,*,ocr_engine='an offline OCR engine'):
+    def configure(self,operation):
         while self.form.rowCount(): self.form.removeRow(0)
         self.fields={}; self.rectangle_sliders={}
         def add(key,title,w,signal,getter):
@@ -40,7 +40,7 @@ class AdvancedOptions(QWidget):
             text('password','PDF password',password=True); hint('8–32 printable ASCII characters. Keep your password safe.' if operation=='protect_pdf' else 'Use only an authorized password. No guessing or bypass.')
         if operation in ('split','pdf_redact'): number('preview_page','Preview page',1,200,1)
         if operation in ('pdf_compress','pdf_redact','clean_pdf'): hint('Rasterized copy: searchable text, links and forms are lost.')
-        if operation=='ocr': hint(f'Uses {ocr_engine}. Exports recognized text; does not create a searchable PDF.')
+        if operation=='ocr': hint('Uses Apple Vision on-device. Exports recognized text; does not create a searchable PDF.')
         self.setVisible(self.form.rowCount()>0)
 
     def add_rectangle(self):

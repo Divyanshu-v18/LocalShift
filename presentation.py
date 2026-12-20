@@ -5,13 +5,11 @@ from .platform.base import TrayAction
 log = logging.getLogger(__name__)
 
 
-def tray_actions(prefs, callbacks, *, drag_wheel=True, open_log=False):
+def tray_actions(prefs, callbacks):
     workspace = (TrayAction('Open LocalShift', callbacks['workspace']),) if 'workspace' in callbacks else ()
-    wheel = (TrayAction('Enable drag wheel', callbacks['toggle'], prefs.wheel_enabled),) if drag_wheel else ()
-    log_action = (TrayAction('Open Log', callbacks['log']),) if open_log else ()
-    return (*workspace, *wheel,
+    return (*workspace,
+        TrayAction('Enable drag wheel', callbacks['toggle'], prefs.wheel_enabled),
         TrayAction('Settings', callbacks['settings']),
-        *log_action,
         TrayAction('Quit', callbacks['quit']),
     )
 
@@ -30,7 +28,7 @@ def present_result(platform, prefs, result):
             log.exception('Native notification failed')
     if prefs.reveal_in_finder and result.outputs:
         try:
-            platform.reveal_files(result.outputs)
+            platform.reveal_in_finder(result.outputs)
         except Exception:
-            log.exception('File-manager reveal failed')
+            log.exception('Reveal in Finder failed')
     return message

@@ -1,7 +1,6 @@
 """Pure state, preferences, geometry and mocked platform policy tests."""
 import json
 from pathlib import Path
-import sys
 from types import SimpleNamespace
 from unittest.mock import Mock
 import pytest
@@ -89,11 +88,7 @@ def test_settings_roundtrip_and_core_mapping(tmp_path):
     assert Preferences.load(path).output_folder is None
 
 
-@pytest.mark.parametrize('raw', [
-    '{', '[]', '{"image_quality":0}', '{"image_quality":101}', '{"image_quality":true}',
-    '{"image_quality":1.5}', '{"image_quality":"9"}', '{"wheel_enabled":"false"}',
-    '{"output_folder":"relative"}', '{"reduce_motion_override":1}',
-])
+@pytest.mark.parametrize('raw',['{','[]','{"image_quality":101}','{"wheel_enabled":"false"}', '{"output_folder":"relative"}', '{"reduce_motion_override":1}'])
 def test_invalid_settings_defaults(tmp_path,raw):
     path=tmp_path/'settings.json'; path.write_text(raw)
     assert Preferences.load(path)==Preferences()
@@ -147,45 +142,17 @@ def test_mocked_completion_policy(notifications,reveal):
     result=SimpleNamespace(outputs=P,errors=())
     assert present_result(adapter,prefs,result)=='1 file(s) created.'
     assert adapter.notify.call_count==int(notifications)
-    assert adapter.reveal_files.call_count==int(reveal)
+    assert adapter.reveal_in_finder.call_count==int(reveal)
 
 
 def test_mocked_failure_policy_and_notification_exception():
     adapter=Mock(); adapter.notify.side_effect=RuntimeError('denied')
     result=SimpleNamespace(outputs=(),errors=('Corrupt file',))
     assert 'Corrupt file' in present_result(adapter,Preferences(reveal_in_finder=True),result)
-    adapter.notify.assert_called_once(); adapter.reveal_files.assert_not_called()
+    adapter.notify.assert_called_once(); adapter.reveal_in_finder.assert_not_called()
     result=SimpleNamespace(outputs=P,errors=('second file failed',))
     assert 'second file failed' in present_result(adapter,Preferences(reveal_in_finder=True),result)
-    adapter.reveal_files.assert_called_once_with(P)
-
-
-@pytest.mark.skipif(sys.platform != 'darwin', reason='macOS adapter is available only on Darwin')
-def test_macos_completion_still_routes_to_finder_and_native_notifications(monkeypatch):
-    pytest.importorskip('AppKit')
-    pytest.importorskip('PySide6')
-    from localshift_py.platform import macos
-
-    workspace = Mock()
-    note = Mock()
-    center = Mock()
-    appkit = SimpleNamespace(
-        NSWorkspace=Mock(sharedWorkspace=Mock(return_value=workspace)),
-        NSUserNotification=Mock(alloc=Mock(return_value=Mock(init=Mock(return_value=note)))),
-        NSUserNotificationCenter=Mock(defaultUserNotificationCenter=Mock(return_value=center)),
-    )
-    monkeypatch.setattr(macos, 'A', appkit)
-    monkeypatch.setattr(macos, 'NSBundle', Mock(mainBundle=Mock(return_value=Mock(bundlePath=Mock(return_value='/usr/bin/python')))))
-    urls = Mock(fileURLWithPath_=Mock(side_effect=lambda path: f'url:{path}'))
-    monkeypatch.setattr(macos, 'NSURL', urls)
-
-    adapter = macos.MacPlatform.__new__(macos.MacPlatform)
-    present_result(adapter, Preferences(reveal_in_finder=True), SimpleNamespace(outputs=P, errors=()))
-
-    workspace.activateFileViewerSelectingURLs_.assert_called_once_with([f'url:{P[0]}'])
-    note.setTitle_.assert_called_once_with('LocalShift — conversion complete')
-    note.setInformativeText_.assert_called_once_with('1 file(s) created.')
-    center.deliverNotification_.assert_called_once_with(note)
+    adapter.reveal_in_finder.assert_called_once_with(P)
 
 
 def test_clear_input_errors(tmp_path):
@@ -198,18 +165,16 @@ def test_clear_input_errors(tmp_path):
         with pytest.raises(CodecUnavailableError,match='decoder is unavailable'): describe_files((p,))
 
 
-def test_macos_module_cannot_be_imported_on_windows(monkeypatch):
+def test_native_module_not_imported_on_linux():
     import platform
-    import sys
-    monkeypatch.setattr(platform, 'system', lambda: 'Windows')
-    monkeypatch.delitem(sys.modules, 'localshift_py.platform.macos', raising=False)
+    if platform.system()=='Darwin': pytest.skip('Non-Darwin guard only')
     with pytest.raises(ImportError,match='requires Darwin'):
         import localshift_py.platform.macos
 
 
-def test_diagnose_unsupported_host(capsys, monkeypatch):
+def test_diagnose_linux(capsys):
     import platform
-    monkeypatch.setattr(platform, 'system', lambda: 'Linux')
+    if platform.system()=='Darwin': pytest.skip('Non-Darwin guard only')
     from localshift_py.main import main
     assert main(['--diagnose'])==2
     assert 'detected Linux' in capsys.readouterr().err

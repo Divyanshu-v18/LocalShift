@@ -1,6 +1,6 @@
 """Six source-matched tool cards with custom local vector icons."""
 from PySide6.QtCore import Qt, Signal, QSize, QRectF
-from PySide6.QtGui import QPainter, QPen, QColor, QPainterPath, QPalette
+from PySide6.QtGui import QPainter, QPen, QColor, QPainterPath
 from PySide6.QtWidgets import QFrame, QVBoxLayout, QLabel, QWidget
 
 GROUPS = (
@@ -19,8 +19,7 @@ class ToolIcon(QWidget):
     def paintEvent(self,event):
         p=QPainter(self); p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.scale(self.width()/32,self.height()/32)
-        color = self.palette().color(QPalette.ColorRole.WindowText) if self.color is None else QColor(self.color)
-        p.setPen(QPen(color,2,Qt.PenStyle.SolidLine,Qt.PenCapStyle.RoundCap,Qt.PenJoinStyle.RoundJoin))
+        p.setPen(QPen(QColor(self.color),2,Qt.PenStyle.SolidLine,Qt.PenCapStyle.RoundCap,Qt.PenJoinStyle.RoundJoin))
         k=self.kind
         if k in ('convert','pdf','organize'):
             p.drawRoundedRect(QRectF(9,3,19,21),3,3); p.drawRoundedRect(QRectF(3,9,19,20),3,3)
@@ -40,14 +39,14 @@ class ToolIcon(QWidget):
 
 class ToolCard(QFrame):
     clicked=Signal(str)
-    def __init__(self, data, parent=None, *, system_contrast=False):
+    def __init__(self, data, parent=None):
         super().__init__(parent)
         self.key,title,description,color,stage=data
         self.setProperty('card',True); self.setMinimumHeight(125)
         self.setCursor(Qt.CursorShape.PointingHandCursor); self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setAccessibleName(title); self.setAccessibleDescription(description)
         layout=QVBoxLayout(self); layout.setContentsMargins(18,14,18,14); layout.setSpacing(7)
-        layout.addWidget(ToolIcon(self.key,None if system_contrast else color))
+        layout.addWidget(ToolIcon(self.key,color))
         label=QLabel(title); label.setProperty('section',True); layout.addWidget(label)
         desc=QLabel(description); desc.setWordWrap(True); desc.setProperty('muted',True); layout.addWidget(desc)
         layout.addStretch()

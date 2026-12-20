@@ -16,10 +16,6 @@ class CodecUnavailableError(ConversionError):
     """Required encoder or decoder is unavailable."""
 
 
-class PdfDependencyError(CodecUnavailableError):
-    """PyMuPDF is missing or its native libraries could not be loaded."""
-
-
 class CorruptFileError(ConversionError):
     """Input cannot be decoded safely."""
 
@@ -38,9 +34,6 @@ class FileAccessError(ConversionError):
 
 def friendly_error(exc):
     """Display domain errors, not raw filesystem/decoder details."""
-    if isinstance(exc, PdfDependencyError):
-        # The dependency loader records the diagnostic once per process.
-        return str(exc)
     import logging
     logging.getLogger(__name__).warning('Workspace operation failed: %s', type(exc).__name__, exc_info=(type(exc), exc, exc.__traceback__))
     message = str(exc)

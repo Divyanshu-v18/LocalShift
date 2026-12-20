@@ -1,9 +1,7 @@
 # LocalShift runtime dependencies.
 Pillow==13.0.0
 PyMuPDF>=1.24,<2
-PySide6-Essentials>=6.8,<7; sys_platform != 'win32'
-# Qt 6.12 is the last series to support Windows 10.
-PySide6-Essentials>=6.8,<6.13; sys_platform == 'win32'
+PySide6-Essentials>=6.8,<7
 pillow-heif==1.9.0
 pillow-avif-plugin>=1.4,<2
 pyobjc-framework-Cocoa>=10; sys_platform == 'darwin'
