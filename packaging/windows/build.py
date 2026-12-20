@@ -8,7 +8,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 from preflight import (APP_VERSION, HERE, INVENTORY, NOTICE, ROOT, STAGING, PreflightError,
-                       check_ocr, check_x64_pe, preflight, require_files, sha256_stream)
+                       check_x64_pe, preflight, require_files, sha256_stream)
 
 RELEASE = f'LocalShift-{APP_VERSION}-windows-x64'
 
@@ -30,7 +30,6 @@ def check_bundle(bundle):
                     'qwindows.dll', 'qico.dll', '_imaging*.pyd', '_pillow_heif*.pyd', '_avif*.pyd', '_mupdf*.pyd'):
         if not any(path.is_file() and path.stat().st_size for path in internal.rglob(pattern)):
             raise PreflightError(f'Missing frozen runtime component: {pattern}. Inspect the PyInstaller build log.')
-    check_ocr(bundle)
 
 
 def build(output, *, installer=False, iscc=None):

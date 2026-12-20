@@ -1,26 +1,5 @@
 # Windows build and release preparation
 
-## GitHub Actions manual portable build
-
-The **Build LocalShift Windows x64** workflow (`.github/workflows/build-windows.yml`) runs only through **Actions → Build LocalShift Windows x64 → Run workflow**. It uses GitHub-hosted Windows Server 2022 x64 and Python 3.12 x64. It calls the existing `packaging/windows/preflight.py` and `packaging/windows/build.py`; the build uses `LocalShift.spec` and produces the existing one-folder application and complete portable ZIP. It does not build an installer.
-
-The workflow prepares OCR resources in the **same run**. It downloads the pinned Tesseract installer and official English model, checks SHA-256 **before extracting the installer**, extracts with the runner's 7-Zip, stages the EXE and its adjacent DLLs, checks their x64 PE headers and direct/delayed import closure, and generates `manifest.json`. It calls native preflight, which rechecks every staged digest and performs real offline English recognition. It uploads `LocalShift-reviewed-ocr-staging-windows-x64` for audit, then builds and uploads the portable ZIP. No previous run ID or repository variable is required. Missing resources or failed hashes abort the run.
-
-Pinned inputs:
-
-| Input | Pin | SHA-256 |
-| --- | --- | --- |
-| Tesseract x64 installer from `tesseract-ocr/tesseract` release 5.5.3 | `tesseract-ocr-w64-setup-5.5.3.20260724.exe` | `bee9e3434bd94fd65387d9be28cd467a41f61b1275383b55b0f59a1331270ae4` |
-| English model from `tesseract-ocr/tessdata` | commit `ced78752cc61322fb554c280d13360b35b8684e4` | `daa0c97d651c19fba3b25e81317cd697e9908c8208090c94c3905381c23fc047` |
-| Tesseract and tessdata Apache-2.0 licence texts | release 5.5.3 and same model commit | `cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30` |
-| Leptonica BSD-style licence text | release 1.87.0 | `87829abb5bbb00b55a107365da89e9a33f86c4250169e5a1e5588505be7d5806` |
-
-The installer URL and digest match [Microsoft's winget manifest](https://github.com/microsoft/winget-pkgs/blob/master/manifests/t/tesseract-ocr/tesseract/5.5.3/tesseract-ocr.tesseract.installer.yaml). The English model and licence hashes were independently computed from the pinned official sources. Updating Tesseract or the model requires changing the URL, revision and expected hash together, then repeating the DLL, licence and clean-Windows review. Do not replace a failed download with a mirror or remove the hash check.
-
-To run it, commit and push the workflow to the intended branch, open the repository's **Actions** tab, select **Build LocalShift Windows x64**, choose `windows-development`, and select **Run workflow**. Monitor each job step and download the **LocalShift-Windows-x64** artifact from the completed run. Extract the uploaded ZIP fully, keeping the `LocalShift` directory and its `_internal` and `ocr` subdirectories together, then launch `LocalShift.exe` on Windows. Do not run the EXE from inside the ZIP.
-
-The workflow runs Windows-compatible automated tests, native packaging preflight, the existing PyInstaller build, bundle and ZIP checks for the EXE, icon, Qt plugins, image/PDF libraries and OCR resources, plus a packaged startup smoke test when the runner exposes an interactive desktop. It prints a skip message otherwise. A GitHub-hosted runner cannot replace clean Windows 10/11 acceptance with a physical tray, Explorer, or display workflow. The staged notices inventory all adjacent DLLs, but the exact third-party licence obligations of each DLL and Windows runtime wheel still require human redistribution review before distributing the ZIP. The workflow does not publish a release or establish redistribution clearance.
-
 Build LocalShift on an x64 Windows 10 (1809 or later) or Windows 11 machine using x64 CPython 3.12. The build produces a console-free PyInstaller one-folder application, a portable ZIP, and optionally a per-user Inno Setup installer. Native builds and clean Windows validation are pending. [PyInstaller build and platform requirements](https://pyinstaller.org/en/stable/usage.html)
 
 ## Prerequisites
