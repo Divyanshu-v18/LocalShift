@@ -1,0 +1,6 @@
+{
+  "include": ["packaging/windows", "tests"],
+  "extraPaths": ["packaging/windows"],
+  "venvPath": ".",
+  "venv": ".venv"
+}
