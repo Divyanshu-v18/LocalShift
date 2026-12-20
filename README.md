@@ -236,14 +236,10 @@ Logs can contain file names and paths, so review them before sharing.
 ## 🧪 Development
 
 ```sh
-# From the localshift_py repository root
-.venv/bin/python -m pip install -r requirements-dev.txt
-.venv/bin/python run_tests.py
+# From the LocalShift folder (parent of localshift_py), venv active
+python -m pip install -r localshift_py/requirements-dev.txt
+python -m pytest -q -rs localshift_py/tests
 ```
-
-The runner starts pytest from the package parent, so `localshift_py` imports
-correctly and the repository's `platform` directory does not shadow Python's
-standard-library `platform` module. Pass pytest options after `run_tests.py`.
 
 ### Use the conversion engine from Python
 

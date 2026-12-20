@@ -5,15 +5,6 @@ import pytest
 
 FORBIDDEN = ('socket', 'urllib', 'requests', 'http.client')
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE_DIRS = ('core', 'platform', 'ui', 'packaging')
-
-
-def production_sources():
-    # An explicit allowlist keeps dependency trees and generated output out of
-    # this policy check while still covering every shipped source directory.
-    yield from ROOT.glob('*.py')
-    for directory in SOURCE_DIRS:
-        yield from (ROOT / directory).rglob('*.py')
 
 
 def forbidden(name):
@@ -22,10 +13,8 @@ def forbidden(name):
 
 def test_no_network_imports_in_production_package():
     violations=[]
-    for path in production_sources():
-        if any(p in ('tests', 'fixtures', 'build', 'dist', '__pycache__',
-                     '.venv', 'venv', 'env', 'site-packages')
-               for p in path.relative_to(ROOT).parts):
+    for path in ROOT.rglob('*.py'):
+        if any(p in ('tests','build','dist','__pycache__') for p in path.relative_to(ROOT).parts):
             continue
         for node in ast.walk(ast.parse(path.read_text(encoding='utf-8'), filename=str(path))):
             names=[]
