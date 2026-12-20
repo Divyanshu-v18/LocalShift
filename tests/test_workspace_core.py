@@ -128,7 +128,7 @@ def test_file_details_metadata(png,pdf,tmp_path):
 def test_reports_and_unicode(png,tmp_path):
     dest=tmp_path/'reports'; dest.mkdir(); settings=Settings(output_dir=dest)
     a=export_report(png,True,'TXT',settings); b=export_report(png,True,'PDF',settings)
-    assert a.parent==b.parent==dest and 'private note café' in a.read_text()
+    assert a.parent==b.parent==dest and 'private note café' in a.read_text(encoding='utf-8')
     with pymupdf.open(b) as doc: assert 'private note café' in ''.join(p.get_text() for p in doc)
     assert export_report(png,True,'PDF',settings)!=b
 

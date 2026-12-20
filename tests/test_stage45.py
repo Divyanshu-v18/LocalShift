@@ -189,10 +189,14 @@ def test_macos_completion_still_routes_to_finder_and_native_notifications(monkey
 
 
 def test_clear_input_errors(tmp_path):
-    with pytest.raises(InvalidInputError,match='folders'): describe_files((tmp_path,))
+    folder_message = 'regular Windows file' if sys.platform == 'win32' else 'folders'
+    with pytest.raises(InvalidInputError,match=folder_message): describe_files((tmp_path,))
     p=tmp_path/'x.txt'; p.write_text('not an image')
     with pytest.raises(UnsupportedFormatError,match='extension'): describe_files((p,))
-    with pytest.raises(FileAccessError,match='Cannot access'): describe_files((tmp_path/'missing.png',))
+    missing_error = InvalidInputError if sys.platform == 'win32' else FileAccessError
+    missing_message = 'does not exist' if sys.platform == 'win32' else 'Cannot access'
+    with pytest.raises(missing_error,match=missing_message):
+        describe_files((tmp_path/'missing.png',))
     if not capabilities()['HEIC'].can_read:
         p=tmp_path/'x.heic'; p.touch()
         with pytest.raises(CodecUnavailableError,match='decoder is unavailable'): describe_files((p,))

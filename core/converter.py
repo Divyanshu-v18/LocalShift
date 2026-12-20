@@ -248,6 +248,10 @@ def _publish(folder: Path, stem: str, extension: str, writer: Callable[[Path], N
                 if windows:
                     windows_paths.validate_output_name(folder, name)
                 candidate = folder / name
+                # Windows CRT exclusive creation can treat a dangling reparse
+                # point as absent. Reserve a different name for any entry.
+                if os.path.lexists(candidate):
+                    continue
                 try:
                     access = os.O_RDWR if windows else os.O_WRONLY
                     fd = os.open(candidate, access | os.O_CREAT | os.O_EXCL, 0o600)

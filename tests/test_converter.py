@@ -311,7 +311,10 @@ def test_missing_codec_error(photo, monkeypatch):
 def test_permission_denied(photo, monkeypatch):
     def denied(*args, **kwargs):
         raise PermissionError(errno.EACCES, "denied")
-    monkeypatch.setattr(converter.tempfile, "mkstemp", denied)
+    if converter.windows_paths.is_windows():
+        monkeypatch.setattr(converter.windows_paths, 'create_output_staging', denied)
+    else:
+        monkeypatch.setattr(converter.tempfile, "mkstemp", denied)
     with pytest.raises(FileAccessError):
         convert(photo, "JPG")
     assert list(photo.parent.iterdir()) == [photo]

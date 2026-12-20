@@ -47,7 +47,7 @@ def test_windows_picker_and_drop_apply_the_same_queue_and_preview_policy(control
     page.select_operation('image_redact')
     local, placeholder = (tmp_path / name for name in ('local.png', 'cloud.png'))
 
-    def validate(path):
+    def validate(path, **kwargs):
         if path == placeholder:
             raise InvalidInputError('Download the cloud file first.')
 
@@ -372,7 +372,15 @@ def test_all_pages_fixed_action_bar_and_controls(controller,tmp_path):
                 for child in page.findChildren(cls):
                     if child.isVisible(): assert child.height()>=30
         w.home()
-    assert w.minimumWidth()==900 and w.minimumHeight()==640
+    from localshift_py.ui.workspace.theme import MIN_WIDTH, MIN_HEIGHT
+    if workspace_window.is_windows():
+        handle = w.windowHandle()
+        bounds = handle.screen().availableGeometry()
+        margins = handle.frameMargins()
+        assert w.minimumWidth() == min(MIN_WIDTH, max(1, bounds.width()-margins.left()-margins.right()))
+        assert w.minimumHeight() == min(MIN_HEIGHT, max(1, bounds.height()-margins.top()-margins.bottom()))
+    else:
+        assert w.minimumWidth()==MIN_WIDTH and w.minimumHeight()==MIN_HEIGHT
     w.resize(1100,760); w.persist_geometry()
     assert w.geometry_settings.contains('geometry')
 
@@ -469,7 +477,20 @@ def test_four_equal_operation_columns_and_label_fit(controller,size):
             text_rect=b.style().subElementRect(QStyle.SubElement.SE_PushButtonContents,opt,b)
             assert b.fontMetrics().horizontalAdvance(title)<=text_rect.width(), title
             assert b.fontMetrics().height()<=text_rect.height(), title
-            # Ensure the actual button is within the horizontal scroll viewport.
-            assert b.mapTo(page.body_scroll.viewport(),b.rect().bottomRight()).x()<page.body_scroll.viewport().width(), title
+            # Narrow displays may require horizontal scrolling to reach a full-width label.
+            page.body_scroll.ensureWidgetVisible(b)
+            QApplication.processEvents()
+            assert b.mapTo(page.body_scroll.viewport(),b.rect().bottomRight()).x()<=page.body_scroll.viewport().width(), title
         assert max(widths)-min(widths)<=1
         w.home()
+
+
+def test_operation_buttons_reachable_on_narrow_display(controller):
+    w=controller.workspace
+    w.setMinimumSize(1,1); w.resize(796,640); w.show()
+    w.open_group('convert'); QApplication.processEvents()
+    page=w.current
+    button=page.operation_buttons['HEIC']
+    page.body_scroll.ensureWidgetVisible(button)
+    QApplication.processEvents()
+    assert button.mapTo(page.body_scroll.viewport(),button.rect().bottomRight()).x() <= page.body_scroll.viewport().width()

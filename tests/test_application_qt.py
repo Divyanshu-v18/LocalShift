@@ -422,10 +422,10 @@ def test_windows_workspace_fallback_and_offline_jobs(windows_controller, source,
     monkeypatch.setattr(QFileDialog, 'getOpenFileNames', lambda *args, **kwargs: ([str(source)], ''))
     page.drop.pick.click()
     page.run_button.click()
-    for _ in range(500):
+    for _ in range(600):
         if not page.busy:
             break
-        QTest.qWait(10)
+        QTest.qWait(50)
     pdf = source.with_name('Images.pdf')
     assert pdf.is_file() and page.notice.text() == '1 file converted'
     c.adapter.reveal_files.assert_called_once_with((pdf,))

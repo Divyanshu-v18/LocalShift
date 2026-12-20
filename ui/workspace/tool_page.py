@@ -101,7 +101,7 @@ class ToolPage(QWidget):
         self.setObjectName('toolPage')
         outer=QVBoxLayout(self); outer.setContentsMargins(24,12,24,20); outer.setSpacing(10)
         self.body_scroll=QScrollArea(); self.body_scroll.setWidgetResizable(True)
-        self.body_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.body_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         outer.addWidget(self.body_scroll,1)
         content=QWidget(); content.setObjectName('workspaceBody'); self.body_scroll.setWidget(content)
         body=QVBoxLayout(content); body.setContentsMargins(0,0,10,0); body.setSpacing(13)

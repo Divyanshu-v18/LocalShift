@@ -180,7 +180,8 @@ def test_save_folder_validation_and_fallback(tmp_path,monkeypatch):
     prefs=Preferences(output_folder=str(folder)); path=tmp_path/'prefs.json'; prefs.save(path)
     assert Preferences.load(path).converter_settings().output_dir==folder
     folder.rmdir(); assert prefs.output_folder_warning() and prefs.converter_settings().output_dir is None
-    with pytest.raises(ValueError,match='existing folder'): validate_output_folder(folder)
+    missing_message = 'does not exist' if os.name == 'nt' else 'existing folder'
+    with pytest.raises(ValueError,match=missing_message): validate_output_folder(folder)
     source=tmp_path/'photo.png'; Image.new('RGB',(20,20)).save(source)
     result,=convert(source,'JPG',settings=prefs.converter_settings()); assert result.parent==tmp_path
     folder.mkdir()
